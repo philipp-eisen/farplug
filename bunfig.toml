@@ -1,0 +1,4 @@
+[install]
+exact = true
+# Fourteen days, so a compromised release is likely found before it is installed.
+minimumReleaseAge = 1209600

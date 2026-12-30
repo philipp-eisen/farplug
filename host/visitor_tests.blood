@@ -1,0 +1,39 @@
+namespace host
+
+priv const PATH: str = "/secret"
+
+priv fn visit(target: str, headers: str) -> Visit {
+    read_visit(std.bytes.of_str("GET $target HTTP/1.1\r\nHost: x\r\n$headers\r\n"), PATH)
+}
+
+priv const UPGRADE: str = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: a2V5\r\n"
+
+test "read_visit waits for the whole request" {
+    assert read_visit(std.bytes.of_str("GET /secret HTTP/1.1\r\nHost"), PATH) == .Unknown
+}
+
+test "read_visit gives the page only at the secret path" {
+    assert visit("/secret", "") == .Page
+    assert visit("/", "") == .Refused(404)
+    assert visit("/secre", "") == .Refused(404)
+    assert visit("/secret/more", "") == .Refused(404)
+}
+
+test "read_visit attaches a device" {
+    let device = Device { name: "My phone", speed: .High }
+    assert visit("/secret?name=My+phone&speed=high", UPGRADE) == .Attach { device, key: "a2V5" }
+}
+
+test "read_visit refuses a device without a name or a known speed" {
+    assert visit("/secret?name=x&speed=warp", UPGRADE) == .Refused(400)
+    assert visit("/secret?speed=high", UPGRADE) == .Refused(400)
+    assert visit("/other?name=x&speed=high", UPGRADE) == .Refused(404)
+}
+
+test "printable removes what can control a terminal" {
+    assert printable("a\u{1b}[2Jb\nc\u{202e}") == "a[2Jbc"
+}
+
+test "printable limits the length" {
+    assert printable("x".repeat(100)).len() == 64
+}

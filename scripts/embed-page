@@ -1,0 +1,8 @@
+#!/bin/sh
+# Writes the built page into the program, because Blood cannot embed a file.
+set -eu
+{
+  printf '/// The web page, made by `scripts/embed-page`.\nnamespace host\n\npriv const PAGE: str = r##"'
+  cat dist/index.html
+  printf '"##\n'
+} > host/page.blood

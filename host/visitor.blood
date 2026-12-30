@@ -1,0 +1,57 @@
+/// The HTTP requests of the web page. There are two, for the page itself and for the WebSocket of a
+/// device. Both have the same secret path.
+namespace host
+
+priv const MAX_NAME_LEN: u64 = 64
+
+/// What the page tells about a device when it opens the WebSocket.
+@derive(Eq, Show)
+priv struct Device {
+    name: str
+    speed: Speed
+}
+
+@derive(Eq, Show)
+priv enum Visit {
+    /// The request is not complete yet.
+    Unknown
+    Page
+    Attach { device: Device, key: str }
+    Refused { status: u16 }
+}
+
+priv fn read_visit(request: [u8], path: str) -> Visit {
+    let scanned: u64 = 0
+    let head = match http.next_request(request, mut scanned, 0) {
+        .More => return .Unknown
+        .Refused { status, .. } => return .Refused(status)
+        .Whole { req } => req.head
+    }
+    if http.path(request, head) != path { return .Refused(404) }
+    if !http.is_upgrade_request(request, head) { return .Page }
+    let .Some(device) = read_device(http.query_text(request, head)) else { return .Refused(400) }
+    let key = http.header(request, head, "Sec-WebSocket-Key") catch { NotFound { .. } => return .Refused(400) }
+    let from = key.off.to_u64()
+    .Attach { device, key: std.text.from_utf8_lossy(request[from..from + key.len.to_u64()]) }
+}
+
+priv fn read_device(query: str) -> Option<Device> {
+    let name: Option<str> = .None
+    let speed: Option<Speed> = .None
+    let pairs = (try http.parse_query_pairs(query)).ok()?
+    for pair in pairs {
+        if pair.0 == "name" { name = .Some(printable(pair.1)) }
+        if pair.0 == "speed" { speed = parse_speed(pair.1) }
+    }
+    .Some(Device { name: name?, speed: speed? })
+}
+
+/// The name comes from the internet and goes to a terminal, so control characters must not pass.
+priv fn printable(text: str) -> str {
+    let out = ""
+    for char in text.chars() {
+        if out.len() >= MAX_NAME_LEN { break }
+        if char >= 0x20 && char < 0x7f { std.text.push_scalar(mut out, char) }
+    }
+    out
+}

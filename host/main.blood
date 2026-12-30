@@ -1,0 +1,47 @@
+/// Lends a USB device from another computer to this one, through a temporary web page.
+namespace host
+
+priv const SECRET_LEN: u64 = 16
+
+/// What the program uses of the operating system.
+pub bundle System = {
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio
+}
+
+pub fn main() -> u8 needs { System } {
+    try {
+        prepare_vhci()?
+        run()?
+        0
+    } catch {
+        LinkClosed {} => report("cloudflared stopped, so the link does not work any more.")
+        std.sys.Nonzero { .. } => report("The virtual USB ports did not turn on.")
+        std.sys.IoError { kind: .NotFound, path } => report("$path was not found. Install it first.")
+        std.sys.IoError { path, .. } => report("Input or output failed: $path")
+        std.os.Errno { code } => report("The operating system gave error $code.")
+    }
+}
+
+priv fn report(problem: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(problem)
+    1
+}
+
+/// Serves until the user stops the program.
+priv fn run() needs { System } fails { LinkClosed, std.os.Errno, std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    let secret = "/${std.enc.hex_str(std.sys.Random.bytes(SECRET_LEN)?)}"
+    let server = open_server(secret)?
+    defer close_server(move server)
+    let link = open_link(std.sys.Net.local_port(server.listener)?)?
+    defer close_link(move link)
+    let events: Vec<std.sys.PollEvent> = []
+    while std.sys.Signals.try_recv(signals)?.is_none() {
+        if poll_link(mut link)? is .Some(url) {
+            std.sys.Stdio.eprintln("Send this link to the person who has the device:\n\n  $url$secret\n")
+        }
+        wait_for_socket(mut server, mut events)?
+        run_turn(mut server)?
+    }
+}

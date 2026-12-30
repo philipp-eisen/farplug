@@ -1,0 +1,102 @@
+/// The virtual USB ports of the Linux kernel (`vhci-hcd`). The kernel speaks the USB/IP protocol
+/// on the socket that it gets here, and the device then looks like any other USB device.
+namespace host
+
+priv const VHCI: str = "/sys/devices/platform/vhci_hcd.0"
+
+/// The state of a port that has no device, as the kernel writes it in `status`.
+priv const FREE: str = "004"
+
+/// The kernel puts this number in each request. The page serves one device, so it ignores it.
+priv const DEVICE_ID: u64 = 0x10001
+
+/// The numbers that the kernel uses for the speed of a device.
+@derive(Copy, Eq, Show)
+priv enum Speed { Full, High, Super }
+
+priv fn speed_code(speed: Speed) -> u64 {
+    match speed {
+        .Full => 2
+        .High => 3
+        .Super => 5
+    }
+}
+
+priv fn parse_speed(name: str) -> Option<Speed> {
+    if name == "full" { .Some(.Full) }
+    else if name == "high" { .Some(.High) }
+    else if name == "super" { .Some(.Super) }
+    else { .None }
+}
+
+/// Finds a free port in the kernel's `status` table. Its lines start with the type of the port, its
+/// number and its state, for example `hs 0000 004`.
+priv fn free_port(status: str, speed: Speed) -> Option<u64> {
+    let hub = if speed == .Super { "ss" } else { "hs" }
+    for line in status.lines() {
+        let fields = [field.clone() for field in line.split(" ") if !field.is_empty()]
+        if fields.len() > 2 && fields[0] == hub && fields[2] == FREE {
+            return (try std.num.parse_u64(fields[1])).ok()
+        }
+    }
+    .None
+}
+
+priv fn is_vhci_writable() -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open("$VHCI/attach", .WriteOnly) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    std.sys.Fs.close_quiet(move fd)
+    true
+}
+
+/// Only root can load the driver and use its ports. This gives the ports to the current user, so
+/// that the program itself does not run as root. It lasts until the next restart of the computer.
+priv fn prepare_vhci() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero } {
+    if is_vhci_writable() { return }
+    std.sys.Stdio.eprintln("Administrator rights are necessary to turn on the virtual USB ports.")
+    let command = std.sys.command("sudo")
+    command.args = ["sh", "-c", "modprobe vhci-hcd && chown \"$$SUDO_UID\" $VHCI/attach"]
+    command.stdout = .Inherit
+    command.stderr = .Inherit
+    let _ = std.sys.Process.run(command)?
+}
+
+/// Connects a device to a free port and returns the socket on which the kernel sends its requests.
+priv fn attach_device(speed: Speed) -> std.os.Fd needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError, NoFreePort } {
+    let status = std.sys.Fs.read_text("$VHCI/status") catch {
+        std.Malformed { .. } => fail NoFreePort {},
+        e => fail e,
+    }
+    let .Some(port) = free_port(status, speed) else { fail NoFreePort {} }
+    let (ours, kernels) = connect_pair()?
+    errdefer std.sys.Net.close_quiet(move ours)
+    // The kernel keeps its own reference to the socket after the write.
+    defer std.sys.Net.close_quiet(move kernels)
+    let request = "$port ${kernels.borrow().raw_fd()} $DEVICE_ID ${speed_code(speed)}"
+    // The kernel lets nobody read this file, and `std.sys.Fs.write` opens a file for both.
+    let attach = std.sys.Fs.open("$VHCI/attach", .WriteOnly)?
+    defer std.sys.Fs.close_quiet(move attach)
+    let _ = std.sys.write_at_non_append_fd(attach, 0, std.bytes.of_str(request))?
+    std.sys.Net.set_nonblocking(ours, true)?
+    ours
+}
+
+@derive(Copy)
+priv struct NoFreePort {}
+
+/// The kernel driver takes only stream sockets, and `std.sys.Net` has no unconnected pair.
+priv fn connect_pair() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = listen_locally()?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let ours = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)?
+    errdefer std.sys.Net.close_quiet(move ours)
+    let kernels = std.sys.Net.accept(listener)?
+    (ours, kernels)
+}
+
+/// Listens on a free port that only this computer can reach.
+priv fn listen_locally() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
+}

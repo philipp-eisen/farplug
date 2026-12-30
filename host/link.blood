@@ -1,0 +1,65 @@
+/// The temporary public address, which the `cloudflared` program makes.
+namespace host
+
+priv const DOMAIN: str = ".trycloudflare.com"
+priv const CONNECTED: str = "Registered tunnel connection"
+
+priv struct Link {
+    process: std.sys.IoChild
+    log: std.bytes.Bytes
+    url: Option<str>
+    connected: bool
+}
+
+@derive(Copy)
+priv struct LinkClosed {}
+
+/// Makes a public address for the HTTP server on `port`. The empty configuration keeps the
+/// settings of another tunnel on this computer out.
+priv fn open_link(port: u16) -> Link needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command("cloudflared")
+    command.args = ["tunnel", "--no-autoupdate", "--config", "/dev/null", "--url", "http://127.0.0.1:$port"]
+    let options = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Null
+        stderr: .Capture
+        own_group: false
+        reset_sigpipe: false
+    }
+    Link {
+        process: std.sys.spawn_io(command, options)?
+        log: std.bytes.Bytes.new()
+        url: .None
+        connected: false
+    }
+}
+
+/// Reads the log of `cloudflared`, and returns the address once, when it is ready for use.
+priv fn poll_link(mut link: Link) -> Option<str> fails { LinkClosed } {
+    let read = link.process.read_stderr_within(mut link.log, 0) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return .None,
+        std.sys.IoError { .. } => 0,
+    }
+    if read == 0 { fail LinkClosed {} }
+    let .Some(end) = std.bytes.rfind_byte(link.log, '\n') else { return .None }
+    let lines = std.text.from_utf8_lossy(link.log.view_range(0, end))
+    link.log.consume(end + 1)
+    for line in lines.lines() {
+        if public_url(line) is .Some(url) { link.url = .Some(url) }
+        if line.contains(CONNECTED) { link.connected = true }
+    }
+    if link.connected { std.mem.take(mut link.url) } else { .None }
+}
+
+priv fn close_link(move link: Link) needs { std.sys.Process } {
+    link.process.abort()
+}
+
+/// Finds the public address in a line of the log. The address of Cloudflare's own service has the
+/// same domain, but a path follows it.
+priv fn public_url(line: str) -> Option<str> {
+    for word in line.split(" ") {
+        if word.starts_with("https://") && word.ends_with(DOMAIN) { return .Some(word.clone()) }
+    }
+    .None
+}
