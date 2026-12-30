@@ -35,5 +35,5 @@ test "printable removes what can control a terminal" {
 }
 
 test "printable limits the length" {
-    assert printable("x".repeat(100)).len() == 64
+    assert printable("x".repeat(300)).len() == 200
 }

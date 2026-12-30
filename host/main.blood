@@ -14,7 +14,7 @@ pub fn main() -> u8 needs { System } {
         run()?
         0
     } catch {
-        LinkClosed {} => report("cloudflared stopped, so the link does not work any more.")
+        LinkClosed { problem } => report("The link does not work any more. $problem")
         std.sys.Nonzero { .. } => report("The virtual USB ports did not turn on.")
         std.sys.IoError { kind: .NotFound, path } => report("$path was not found. Install it first.")
         std.sys.IoError { path, .. } => report("Input or output failed: $path")
@@ -34,12 +34,12 @@ priv fn run() needs { System } fails { LinkClosed, std.os.Errno, std.sys.IoError
     let secret = "/${std.enc.hex_str(std.sys.Random.bytes(SECRET_LEN)?)}"
     let server = open_server(secret)?
     defer close_server(move server)
-    let link = open_link(std.sys.Net.local_port(server.listener)?)?
+    let link = open_link(std.sys.Net.local_port(server.listener)?, secret)?
     defer close_link(move link)
     let events: Vec<std.sys.PollEvent> = []
     while std.sys.Signals.try_recv(signals)?.is_none() {
         if poll_link(mut link)? is .Some(url) {
-            std.sys.Stdio.eprintln("Send this link to the person who has the device:\n\n  $url$secret\n")
+            std.sys.Stdio.eprintln("Send this link to the person who has the device:\n\n  $url\n")
         }
         wait_for_socket(mut server, mut events)?
         run_turn(mut server)?

@@ -3,56 +3,108 @@ namespace host
 
 priv const DOMAIN: str = ".trycloudflare.com"
 priv const CONNECTED: str = "Registered tunnel connection"
+priv const PROBLEM: str = " ERR "
+
+/// Any server of Cloudflare can answer for the new address. This one always has a name.
+priv const EDGE: str = "api.trycloudflare.com"
 
 priv struct Link {
-    process: std.sys.IoChild
+    path: str
+    tunnel: std.sys.IoChild
     log: std.bytes.Bytes
-    url: Option<str>
-    connected: bool
+    problem: str
+    url: str
+    /// Opens the address again and again until it works, because Cloudflare publishes it up to
+    /// some minutes later. Name servers remember a question that came too early, and then the
+    /// address stays broken for longer. So nobody gets it before that, and this process connects to
+    /// a known server instead of asking for the name.
+    probe: std.sys.IoChild
+    state: LinkState
 }
 
-@derive(Copy)
-priv struct LinkClosed {}
+@derive(Copy, Eq)
+priv enum LinkState { Connecting, Publishing, Ready }
+
+/// `cloudflared` ended. The problem is the last error in its log.
+priv struct LinkClosed { problem: str }
 
 /// Makes a public address for the HTTP server on `port`. The empty configuration keeps the
 /// settings of another tunnel on this computer out.
-priv fn open_link(port: u16) -> Link needs { std.sys.Process } fails { std.sys.IoError } {
-    let command = std.sys.command("cloudflared")
-    command.args = ["tunnel", "--no-autoupdate", "--config", "/dev/null", "--url", "http://127.0.0.1:$port"]
+priv fn open_link(port: u16, path: str) -> Link needs { std.sys.Process } fails { std.sys.IoError } {
+    let origin = "http://127.0.0.1:$port"
+    let tunnel = spawn("cloudflared", ["tunnel", "--no-autoupdate", "--config", "/dev/null", "--url", origin])?
+    errdefer tunnel.abort()
+    let probe = spawn(
+        "curl"
+        [
+            "--silent", "--fail", "--max-time", "10"
+            "--retry", "1000000", "--retry-delay", "2", "--retry-all-errors"
+            "--connect-to", "::$EDGE:", "--config", "-"
+        ]
+    )?
+    Link {
+        path: path.clone()
+        tunnel
+        log: std.bytes.Bytes.new()
+        problem: ""
+        url: ""
+        probe
+        state: .Connecting
+    }
+}
+
+priv fn spawn(program: str, args: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
     let options = std.sys.SpawnOptions {
-        stdin: .Null
+        stdin: .Pipe
         stdout: .Null
         stderr: .Capture
         own_group: false
         reset_sigpipe: false
     }
-    Link {
-        process: std.sys.spawn_io(command, options)?
-        log: std.bytes.Bytes.new()
-        url: .None
-        connected: false
+    std.sys.spawn_io(command, options)?
+}
+
+/// Returns the address once, when it works.
+priv fn poll_link(mut link: Link) -> Option<str> needs { std.sys.Process, std.sys.Stdio } fails { LinkClosed, std.sys.IoError } {
+    read_log(mut link)?
+    match link.state {
+        .Connecting | .Ready => .None
+        .Publishing => {
+            let .Some(exit) = link.probe.try_wait()? else { return .None }
+            if exit != .Code(0) { fail LinkClosed { problem: "curl could not open the address." } }
+            link.state = .Ready
+            .Some(link.url.clone())
+        }
     }
 }
 
-/// Reads the log of `cloudflared`, and returns the address once, when it is ready for use.
-priv fn poll_link(mut link: Link) -> Option<str> fails { LinkClosed } {
-    let read = link.process.read_stderr_within(mut link.log, 0) catch {
-        std.sys.IoError { kind: .TimedOut, .. } => return .None,
+priv fn read_log(mut link: Link) needs { std.sys.Process, std.sys.Stdio } fails { LinkClosed, std.sys.IoError } {
+    let read = link.tunnel.read_stderr_within(mut link.log, 0) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return,
         std.sys.IoError { .. } => 0,
     }
-    if read == 0 { fail LinkClosed {} }
-    let .Some(end) = std.bytes.rfind_byte(link.log, '\n') else { return .None }
+    if read == 0 { fail LinkClosed { problem: link.problem.clone() } }
+    let .Some(end) = std.bytes.rfind_byte(link.log, '\n') else { return }
     let lines = std.text.from_utf8_lossy(link.log.view_range(0, end))
     link.log.consume(end + 1)
     for line in lines.lines() {
-        if public_url(line) is .Some(url) { link.url = .Some(url) }
-        if line.contains(CONNECTED) { link.connected = true }
+        if line.contains(PROBLEM) { link.problem = printable(line) }
+        if public_url(line) is .Some(url) { link.url = "$url${link.path}" }
+        if link.state == .Connecting && !link.url.is_empty() && line.contains(CONNECTED) {
+            std.sys.Stdio.eprintln("Cloudflare publishes the link now. This can take some minutes.")
+            link.probe.write_all(std.bytes.of_str("url = \"${link.url}\"\n"))?
+            link.probe.close_stdin()
+            link.state = .Publishing
+        }
     }
-    if link.connected { std.mem.take(mut link.url) } else { .None }
 }
 
 priv fn close_link(move link: Link) needs { std.sys.Process } {
-    link.process.abort()
+    let Link { tunnel, probe, .. } = move link
+    tunnel.abort()
+    probe.abort()
 }
 
 /// Finds the public address in a line of the log. The address of Cloudflare's own service has the

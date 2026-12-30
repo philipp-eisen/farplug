@@ -53,16 +53,6 @@ def page_is_loaded() -> bool | None:
         return None
 
 
-def is_public(link: str) -> bool | None:
-    """Asks for the page from the internet."""
-    fetch = ["curl", "-sf", "--max-time", "3", "--doh-url", "https://1.1.1.1/dns-query", link]
-    return (
-        True
-        if subprocess.run(fetch, check=False, stdout=subprocess.DEVNULL).returncode == 0
-        else None
-    )
-
-
 def find_device(controller: str) -> usb.core.Device | None:
     """Finds the device that is connected to this USB controller."""
     for device in usb.core.find(find_all=True, idVendor=VENDOR, idProduct=PRODUCT):
@@ -117,6 +107,28 @@ def check_timeout_loses_nothing(output: usb.core.Endpoint, source: usb.core.Endp
         assert source.read(16384).tobytes() == bytes([number]) * 100, "data after a timeout"
 
 
+def check_smaller_read_after_timeout(output: usb.core.Endpoint, source: usb.core.Endpoint) -> None:
+    """Cancels a large read, and then takes its data with smaller ones."""
+    sent = os.urandom(1000)
+    with contextlib.suppress(usb.core.USBTimeoutError):
+        source.read(16384, timeout=100)
+    output.write(sent)
+    received = source.read(512).tobytes() + source.read(512).tobytes()
+    assert received == sent, "smaller reads after a timeout"
+
+
+def check_configurations(device: usb.core.Device) -> None:
+    """Changes to the configuration that sends zeros, and back to the one that sends an echo."""
+    echo, zeros = (configuration.bConfigurationValue for configuration in device)
+    usb.util.dispose_resources(device)
+    device.set_configuration(zeros)
+    _, source = endpoints(device)
+    assert source.read(4096).tobytes() == bytes(4096), "the other configuration"
+    usb.util.dispose_resources(device)
+    device.set_configuration(echo)
+    check_echo(*endpoints(device))
+
+
 def measure(output: usb.core.Endpoint, source: usb.core.Endpoint) -> None:
     """Prints the time of one write and read."""
     count, size = 200, 16383
@@ -144,12 +156,10 @@ def start_program() -> tuple[subprocess.Popen, str]:
     program = subprocess.Popen(
         [HERE.parent / "dist/usb-tunnel"], env=environment, stderr=subprocess.PIPE, text=True
     )
+    started = time.monotonic()
     link = next(m[0] for line in program.stderr if (m := re.search(r"https://\S+", line)))
+    print(f"MEASURED {time.monotonic() - started:.1f} s until the link works", flush=True)
     if IS_PUBLIC:
-        # A question that is too early makes the resolver remember that the name does not exist.
-        started = time.monotonic()
-        wait_for("the link works", lambda: is_public(link))
-        print(f"MEASURED {time.monotonic() - started:.1f} s until the link works", flush=True)
         return program, link
     return program, ORIGIN.read_text().strip() + "/" + link.rsplit("/", 1)[1]
 
@@ -186,7 +196,9 @@ def lend_and_use() -> None:
     output, source = endpoints(device)
     check_echo(output, source)
     check_timeout_loses_nothing(output, source)
+    check_smaller_read_after_timeout(output, source)
     measure(output, source)
+    check_configurations(device)
     modprobe("-r", "g_zero")
     wait_for("the device disappears", lambda: None if lent_device() else True)
 

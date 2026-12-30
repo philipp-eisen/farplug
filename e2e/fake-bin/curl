@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for the real program, which waits until the link works.
+exec cat > /dev/null
