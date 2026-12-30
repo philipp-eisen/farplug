@@ -39,7 +39,7 @@ priv fn open_server(path: str) -> Server needs { std.sys.Net, std.sys.Poll } fai
     }
 }
 
-priv fn close_server(move server: Server) needs { std.sys.Net } {
+priv fn close_server(move server: Server) needs { std.sys.Net, std.sys.Process } {
     let Server { listener, visitors, relays, .. } = move server
     Vec.drain_with(move visitors) { move visitor => close_visitor(move visitor) }
     Vec.drain_with(move relays) { move relay => close_relay(move relay) }
@@ -52,7 +52,7 @@ priv fn wait_for_socket(mut server: Server, mut events: Vec<std.sys.PollEvent>) 
 }
 
 /// Does all the work that is possible now.
-priv fn run_turn(mut server: Server) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run_turn(mut server: Server) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     accept_visitors(mut server)
     // Backwards, because a visitor or a relay can remove itself.
     let visitor = server.visitors.len()
@@ -76,7 +76,7 @@ priv fn accept_visitors(mut server: Server) needs { std.sys.Net } {
     }
 }
 
-priv fn serve_visitor(mut server: Server, at: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn serve_visitor(mut server: Server, at: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let .Some(visitor) = server.visitors.try_remove(at) else { return }
     let Visitor { socket, answered } = move visitor
     read_socket(mut socket)
@@ -87,12 +87,17 @@ priv fn serve_visitor(mut server: Server, at: u64) needs { std.sys.Clock, std.sy
             .Page => http.write_bytes_response(mut socket.queued, 200, "text/html; charset=utf-8", PAGE, [], true)
             .Refused { status } => http.write_bytes_response(mut socket.queued, status, "text/plain", [], [], true)
             .Attach { device, key } => {
-                match attach(mut server, device) {
-                    .Some(kernel) => {
+                match attach(device) {
+                    .Some(attachment) => {
+                        let Attachment { socket: driver, client } = move attachment
                         let _ = http.write_websocket_upgrade(mut socket.queued, key, "", [])
                         socket.received.clear()
+                        server.last_token += 1
+                        let driver = open_socket(move driver, std.sys.Token { raw: server.last_token })
                         let now = std.sys.Clock.now()
-                        server.relays.push(Relay { name: device.name, page: socket, kernel, heard_at: now, pinged_at: now })
+                        server.relays.push(
+                            Relay { name: device.name, page: socket, driver, client, heard_at: now, pinged_at: now }
+                        )
                         return
                     }
                     .None => http.write_bytes_response(mut socket.queued, 503, "text/plain", [], [], true)
@@ -116,23 +121,22 @@ priv fn close_visitor(move visitor: Visitor) needs { std.sys.Net } {
     close_socket(move socket)
 }
 
-priv fn attach(mut server: Server, device: Device) -> Option<Socket> needs { std.sys.Fs, std.sys.Net, std.sys.Stdio } {
-    let fd = attach_device(device.speed) catch {
+priv fn attach(device: Device) -> Option<Attachment> needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio } {
+    let attachment = attach_device(device.speed) catch {
         NoFreePort {} => {
             std.sys.Stdio.eprintln("${device.name}: all virtual USB ports are in use.")
             return .None
         }
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("${device.name}: the kernel did not accept the device.")
+            std.sys.Stdio.eprintln("${device.name}: the operating system did not accept the device.")
             return .None
         }
     }
     std.sys.Stdio.eprintln("${device.name}: connected.")
-    server.last_token += 1
-    .Some(open_socket(move fd, std.sys.Token { raw: server.last_token }))
+    .Some(attachment)
 }
 
-priv fn serve_relay(mut server: Server, at: u64, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn serve_relay(mut server: Server, at: u64, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     run_relay(mut server.relays[at], now)
     if is_finished(server.relays[at]) {
         std.sys.Stdio.eprintln("${server.relays[at].name}: disconnected.")
@@ -140,6 +144,6 @@ priv fn serve_relay(mut server: Server, at: u64, now: u64) needs { std.sys.Net, 
         close_relay(move relay)
     } else {
         watch_socket(mut server.relays[at].page, mut server.poller)?
-        watch_socket(mut server.relays[at].kernel, mut server.poller)?
+        watch_socket(mut server.relays[at].driver, mut server.poller)?
     }
 }

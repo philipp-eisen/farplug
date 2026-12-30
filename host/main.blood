@@ -10,7 +10,7 @@ pub bundle System = {
 
 pub fn main() -> u8 needs { System } {
     try {
-        prepare_vhci()?
+        prepare_driver()?
         run()?
         0
     } catch {

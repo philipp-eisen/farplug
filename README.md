@@ -4,19 +4,33 @@ Ask someone to connect a USB device to their computer, and use it as if it were 
 
 1. You start `usb-tunnel` and send the link that it prints. Cloudflare can take some minutes to publish the link.
 2. The other person opens the link in Chrome or Edge, connects the device, and selects it on the page. They install nothing.
-3. The device appears in `lsusb`, and your normal programs work with it.
+3. The device appears in `lsusb` or in System Information, and your normal programs work with it.
 
 ## Install
 
-You need Linux, [`cloudflared`](https://github.com/cloudflare/cloudflared), `curl` and the kernel module `vhci-hcd`, which most distributions include. The other person can use macOS, Windows, Linux or ChromeOS.
+You need [`cloudflared`](https://github.com/cloudflare/cloudflared) and `curl`. The other person can use macOS, Windows, Linux or ChromeOS.
+
+### Linux
+
+You need the kernel module `vhci-hcd`, which most distributions include.
 
 ```sh
-curl -fL https://github.com/philipp-eisen/usb-tunnel/releases/latest/download/usb-tunnel -o ~/.local/bin/usb-tunnel
+curl -fL https://github.com/philipp-eisen/usb-tunnel/releases/latest/download/usb-tunnel-linux-x86_64 -o ~/.local/bin/usb-tunnel
 chmod +x ~/.local/bin/usb-tunnel
 usb-tunnel
 ```
 
 The program asks for `sudo` once after each restart of the computer, to turn on the virtual USB ports.
+
+### macOS
+
+You need a Mac with Apple silicon. Apple lets only programs with a special permission make virtual USB ports. [`usbip.app`](https://github.com/karstx/usbip-macos/releases) by Karolis Stasaitis has this permission. Put it in `/Applications`. You do not have to open it, because `usb-tunnel` starts it for each device.
+
+```sh
+curl -fL https://github.com/philipp-eisen/usb-tunnel/releases/latest/download/usb-tunnel-macos-arm64 -o ~/.local/bin/usb-tunnel
+chmod +x ~/.local/bin/usb-tunnel
+usb-tunnel
+```
 
 ## Devices
 
@@ -28,7 +42,7 @@ If a program on the other computer uses the device, the page says so and waits. 
 
 ### iPhone and iPad
 
-1. Install `usbmuxd`, `libimobiledevice` and `ideviceinstaller` on your computer.
+1. Install `libimobiledevice` and `ideviceinstaller` on your computer. Linux also needs `usbmuxd`.
 2. If the page says that another program uses the phone, the other person runs the command on the page. macOS starts `usbmuxd` again by itself, so the command can be necessary more than once.
 3. The other person taps Trust on the phone.
 4. Run `ideviceinstaller install App.ipa`. The app must be signed for this phone.

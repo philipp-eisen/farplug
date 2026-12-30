@@ -3,8 +3,8 @@
 A web page lends a USB device to another computer, where the device looks like a local one.
 
 - `page/` runs in the browser of the person who has the device. It answers USB/IP requests with WebUSB. It is TypeScript with Effect.
-- `host/` runs on the computer that uses the device. It serves the page, opens a temporary Cloudflare link, and gives the USB/IP connection to the Linux driver `vhci-hcd`. It is Blood.
-- `e2e/` tests both parts in a virtual machine with a simulated USB device.
+- `host/` runs on the computer that uses the device. It serves the page, opens a temporary Cloudflare link, and gives the USB/IP connection to the driver. This is `vhci-hcd` on Linux and the program `usbip.app` on macOS. It is Blood.
+- `e2e/` tests both parts with a simulated USB device, on Linux in a virtual machine.
 
 The host does not look into the USB/IP data, and it knows nothing about types of devices. Keep it so.
 
@@ -20,4 +20,4 @@ The host does not look into the USB/IP data, and it knows nothing about types of
 
 - `bun run build` builds the page and the program `dist/usb-tunnel`. Run it before `check`, because the host includes the built page.
 - `bun run check` runs the formatter, type checks, lint rules and unit tests of both parts.
-- `bun run test:e2e` runs the test in the virtual machine. It needs Docker and KVM. Add `--public` to use a real Cloudflare link.
+- `bun run test:e2e` runs the test for this operating system. Linux needs Docker and KVM. macOS needs `uv`, Chrome and `/Applications/usbip.app`. Add `--public` to use a real Cloudflare link.

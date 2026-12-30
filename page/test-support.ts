@@ -23,6 +23,7 @@ export class FakeDevice {
   readonly writeStatuses: Array<USBTransferStatus> = [];
   /** The next claims fail with these errors. */
   readonly refusals: Array<DOMException> = [];
+  readonly configurations = [{ configurationValue: 1 }, { configurationValue: 2 }];
   configuration = {
     configurationValue: 1,
     interfaces: [

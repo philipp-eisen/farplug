@@ -6,8 +6,19 @@ import { makeControl } from "./control.ts";
 import { type Input, make as makeInput } from "./input.ts";
 import { inputOutcome } from "./outcome.ts";
 import { make as makeWrite } from "./output.ts";
-import { attempt } from "./usb.ts";
+import { attempt, type UsbError } from "./usb.ts";
 import { failed, type Outcome, Status, type Submit } from "./usbip.ts";
+
+/**
+ * The browser refuses all transfers to a device without a configuration, also those that read its
+ * descriptors. macOS selects none if it has no driver for the device.
+ */
+const configureFirst = (device: USBDevice): Effect.Effect<void, UsbError> => {
+  const [first] = device.configurations;
+  return first === undefined || device.configuration?.configurationValue !== undefined
+    ? Effect.void
+    : attempt(() => device.selectConfiguration(first.configurationValue));
+};
 
 /** Opens the device until the scope closes. */
 export const open = Effect.fnUntraced(function* (device: USBDevice, listener: Listener) {
@@ -15,6 +26,7 @@ export const open = Effect.fnUntraced(function* (device: USBDevice, listener: Li
     attempt(() => device.open()),
     () => Effect.ignore(attempt(() => device.close())),
   );
+  yield* configureFirst(device);
   const scope = yield* Effect.scope;
   const inputs = new Map<number, Input>();
   const claims = yield* makeClaims(device, listener);

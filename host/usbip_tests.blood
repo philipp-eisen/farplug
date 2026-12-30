@@ -1,0 +1,18 @@
+namespace host
+
+priv const DEVICE_LEN: u64 = 312
+
+test "imported_device has the bus id and the speed at their places" {
+    let reply = imported_device(.Super)
+    assert reply.len() == 8 + DEVICE_LEN
+    assert std.enc.hex_str(reply.view_range(0, 8)) == "0111000300000000"
+    assert std.enc.hex_str(reply.view_range(264, 268)) == "312d3100"
+    assert std.enc.hex_str(reply.view_range(296, 308)) == "000000010000000100000005"
+}
+
+test "device_list has one device without interfaces" {
+    let reply = device_list(.High)
+    assert reply.len() == 12 + DEVICE_LEN
+    assert std.enc.hex_str(reply.view_range(0, 12)) == "011100050000000000000001"
+    assert reply.view_range(12, reply.len()) == imported_device(.High).view_range(8, 8 + DEVICE_LEN)
+}

@@ -1,0 +1,117 @@
+/// The virtual USB ports of macOS. Apple lets only programs with a special permission make them, and
+/// `usbip.app` has it. That program is a USB/IP client, so this one is its server on this computer.
+/// https://docs.kernel.org/usb/usbip_protocol.html
+namespace host
+
+priv const CLIENT: str = "/Applications/usbip.app/Contents/MacOS/usbip-macos"
+
+/// How long the client can take to start.
+priv const START_TURNS: u64 = 500
+priv const START_TURN_NS: u64 = 10_000_000
+
+/// The server has one device, so each device has the same name.
+priv const BUS_ID: str = "1-1"
+priv const BUS_NUMBER: u32 = 1
+priv const DEVICE_NUMBER: u32 = 1
+
+priv const PATH_LEN: u64 = 256
+priv const BUS_ID_LEN: u64 = 32
+/// The identity and the class of the device. The client does not use them, because it reads the
+/// descriptors of the device later.
+priv const DESCRIPTION_LEN: u64 = 12
+
+priv const VERSION: u16 = 0x0111
+priv const LIST_REQUEST_LEN: u64 = 8
+priv const IMPORT_REQUEST_LEN: u64 = LIST_REQUEST_LEN + BUS_ID_LEN
+priv const LIST_REPLY: u16 = 0x0005
+priv const IMPORT_REPLY: u16 = 0x0003
+
+priv fn find_client() needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(CLIENT)? { fail std.sys.io_of(std.os.ENOENT, "/Applications/usbip.app") }
+}
+
+/// Starts a client for the device. The client asks for the list of devices on one connection, and
+/// for the device on the next. The second one then has the requests of macOS.
+priv fn attach_with_client(speed: Speed) -> Attachment needs { std.sys.Net, std.sys.Process } fails { std.sys.IoError } {
+    let listener = listen_locally()?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let command = std.sys.command(CLIENT)
+    command.args = ["--remote", "127.0.0.1", "--tcp-port", "$port", "attach", "--busid", BUS_ID]
+    let options = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Null
+        stderr: .Inherit
+        own_group: false
+        reset_sigpipe: false
+    }
+    let client = std.sys.spawn_io(command, options)?
+    errdefer client.abort()
+    let list = accept_client(listener, mut client)?
+    defer std.sys.Net.close_quiet(move list)
+    answer(list, LIST_REQUEST_LEN, device_list(speed))?
+    let socket = accept_client(listener, mut client)?
+    errdefer std.sys.Net.close_quiet(move socket)
+    answer(socket, IMPORT_REQUEST_LEN, imported_device(speed))?
+    std.sys.Net.set_nonblocking(socket, true)?
+    Attachment { socket, client: .Some(client) }
+}
+
+/// Waits for a connection of the client, but not after the client ended.
+priv fn accept_client(listener: std.os.Fd, mut client: std.sys.IoChild) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    for _ in 0..START_TURNS {
+        if (try std.sys.Net.accept_nonblocking(listener)).ok() is .Some(fd) {
+            errdefer std.sys.Net.close_quiet(move fd)
+            std.sys.Net.set_nonblocking(fd, false)?
+            return fd
+        }
+        if client.wait_within(START_TURN_NS)?.is_some() { break }
+    }
+    fail std.sys.io_of(std.os.ETIMEDOUT, CLIENT)
+}
+
+/// Sends the reply after the whole request arrived. There is only one possible request.
+priv fn answer(fd: std.os.Fd, request_len: u64, reply: std.bytes.Bytes) needs { std.sys.Net } fails { std.sys.IoError } {
+    let request = std.bytes.Bytes.new()
+    while request.len() < request_len {
+        let read = std.sys.Net.recv_upto(fd, mut request, request_len - request.len())?
+        if read == 0 { fail std.sys.io_of(std.os.ECONNRESET, CLIENT) }
+    }
+    std.sys.Net.send(fd, reply)?
+}
+
+priv fn device_list(speed: Speed) -> std.bytes.Bytes {
+    let reply = reply_header(LIST_REPLY)
+    reply.push_u32_be(1)
+    push_device(mut reply, speed)
+    reply
+}
+
+priv fn imported_device(speed: Speed) -> std.bytes.Bytes {
+    let reply = reply_header(IMPORT_REPLY)
+    push_device(mut reply, speed)
+    reply
+}
+
+priv fn reply_header(code: u16) -> std.bytes.Bytes {
+    let reply = std.bytes.Bytes.new()
+    reply.push_u16_be(VERSION)
+    reply.push_u16_be(code)
+    reply.push_u32_be(0)
+    reply
+}
+
+priv fn push_device(mut reply: std.bytes.Bytes, speed: Speed) {
+    push_zeros(mut reply, PATH_LEN)
+    reply.push_str(BUS_ID)
+    push_zeros(mut reply, BUS_ID_LEN - BUS_ID.len())
+    reply.push_u32_be(BUS_NUMBER)
+    reply.push_u32_be(DEVICE_NUMBER)
+    reply.push_u32_be(speed_code(speed))
+    push_zeros(mut reply, DESCRIPTION_LEN)
+}
+
+priv fn push_zeros(mut reply: std.bytes.Bytes, count: u64) {
+    for _ in 0..count { reply.push_byte(0) }
+}
