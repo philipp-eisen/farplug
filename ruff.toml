@@ -1,0 +1,18 @@
+line-length = 100
+
+[lint]
+select = ["ALL"]
+ignore = [
+  "CPY001", # the repository has no license header
+  "COM812", # the formatter does this
+  "D203", # contradicts D211
+  "D213", # contradicts D212
+  "D401", # the comments describe, as in the other languages of this repository
+  "INP001", # one script, not a package
+  "PLR2004", # sizes of USB transfers
+  "S101", # assert is the purpose of a test
+  "S108", # the machine exists only for the test
+  "S603", # the commands are constant
+  "S607", # the same
+  "T201", # the output of the test
+]

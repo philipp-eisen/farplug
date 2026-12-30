@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>Lend a USB device</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          18px/1.5 system-ui,
+          sans-serif;
+      }
+      body {
+        max-width: 34rem;
+        margin: 10vh auto;
+        padding: 0 1.25rem;
+      }
+      h1 {
+        line-height: 1.2;
+      }
+      h2 {
+        margin: 0;
+        font-size: 1.1rem;
+        overflow-wrap: anywhere;
+      }
+      button {
+        margin: 1rem 0;
+        padding: 0.7rem 1.4rem;
+        border: 0;
+        border-radius: 0.6rem;
+        background: #0a63e0;
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 3px solid CanvasText;
+        outline-offset: 3px;
+      }
+      ul {
+        padding: 0;
+        list-style: none;
+      }
+      ul li {
+        margin: 1rem 0;
+        padding: 1rem 1.25rem;
+        border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+        border-radius: 0.8rem;
+      }
+      ul p {
+        margin: 0.5rem 0 0;
+      }
+      code {
+        display: block;
+        margin: 0.5rem 0;
+        padding: 0.7rem 1rem;
+        border-radius: 0.6rem;
+        background: color-mix(in srgb, currentColor 10%, transparent);
+        user-select: all;
+      }
+      [data-show],
+      [data-only] {
+        display: none;
+      }
+      body:not([data-browser="unsupported"]) [data-show="supported"],
+      body[data-browser="unsupported"] [data-show="unsupported"],
+      li[data-status="busy"] [data-show="busy"],
+      li[data-status="offline"] [data-show="offline"],
+      li[data-status="shared"] [data-show="shared"],
+      li[data-vendor="5ac"] [data-only="apple"] {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <main data-show="supported">
+      <h1>Lend a USB device</h1>
+      <p>
+        The person who sent you this link can then use the device as if it were connected to their
+        own computer. Continue only if you know this person.
+      </p>
+      <ol>
+        <li>Connect the device to this computer with a cable.</li>
+        <li>Unlock the device if it has a screen.</li>
+        <li>Click the button and select the device.</li>
+      </ol>
+      <button id="choose" type="button">Select a device</button>
+      <ul id="devices" aria-live="polite"></ul>
+    </main>
+    <main data-show="unsupported">
+      <h1>Open this link in Chrome</h1>
+      <p>This browser cannot use USB devices. Chrome and Edge can, on a computer.</p>
+    </main>
+    <template id="device">
+      <h2></h2>
+      <div data-show="shared">
+        <p>This device is shared. Keep this tab open. Close it to stop.</p>
+        <p data-only="apple">
+          Keep the screen unlocked. If the device asks "Trust This Computer?", tap Trust and enter
+          its passcode.
+        </p>
+      </div>
+      <div data-show="offline">
+        <p>Connecting to the other computer. If this message stays, ask for a new link.</p>
+      </div>
+      <div data-show="busy">
+        <p>
+          Another program on this computer uses this device. This page tries again until the device
+          is free. Quit the programs that show or use the device.
+        </p>
+        <div data-only="apple">
+          <p>On a Mac, also open Terminal and run this command:</p>
+          <code>sudo killall usbmuxd; sleep 1; sudo killall usbmuxd</code>
+        </div>
+      </div>
+    </template>
+    <script src="main.ts" type="module"></script>
+  </body>
+</html>

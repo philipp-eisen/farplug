@@ -1,0 +1,96 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Every rule is an error. A rule is off only for the reason next to it.
+  "extends": [
+    "./node_modules/@effect/tsgo/oxlint-presets/strict.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/effect-native.json",
+  ],
+  "plugins": ["effecttsgo", "eslint", "import", "oxc", "promise", "typescript", "unicorn"],
+  "categories": {
+    "correctness": "error",
+    "nursery": "error",
+    "pedantic": "error",
+    "perf": "error",
+    "restriction": "error",
+    "style": "error",
+    "suspicious": "error",
+  },
+  "env": { "browser": true },
+  "options": { "denyWarnings": true, "reportUnusedDisableDirectives": "error", "typeAware": true },
+  "rules": {
+    // USB/IP and USB define these numbers, bits and offsets.
+    "eslint/no-bitwise": "off",
+    "eslint/no-magic-numbers": "off",
+
+    // Another tool does this work.
+    "eslint/sort-imports": "off", // oxfmt
+    "unicorn/number-literal-case": "off", // oxfmt
+
+    // One rule of each contradictory pair.
+    "import/exports-last": "off", // eslint/no-use-before-define
+    "import/consistent-type-specifier-style": "off", // typescript/no-import-type-side-effects
+    "import/group-exports": "off", // import/exports-last
+    "import/no-named-export": "off", // import/no-default-export
+    "import/prefer-default-export": "off", // import/no-default-export
+    "typescript/promise-function-async": "off", // eslint/require-await
+
+    // Effect works this way.
+    "eslint/func-names": "off", // Effect.gen(function* () {})
+    "eslint/new-cap": "off", // Schema.TaggedError<Self>()
+    "eslint/no-underscore-dangle": "off", // _tag
+    "unicorn/throw-new-error": "off", // Schema.TaggedError<Self>()
+    "effecttsgo/unstable-api-usage": "off", // effect/socket has no stable replacement yet
+    "effecttsgo/api-stability-leak": "off", // the same
+    "effecttsgo/missing-pipeable-signature": "off", // this is a program, not a library
+
+    // These forbid the short, clear form.
+    "effecttsgo/prefer-effect-array": "off",
+    "eslint/id-length": "off", // type parameters
+    "eslint/no-ternary": "off",
+    "eslint/no-undefined": "off",
+    "oxc/no-optional-chaining": "off",
+    "oxc/no-rest-spread-properties": "off",
+    "typescript/prefer-readonly-parameter-types": "off", // the types of WebUSB are not read-only
+
+    // Only the entry point and the view know the browser page. The rest works with any `USBDevice`.
+    "eslint/no-restricted-globals": ["error", "document", "location", "navigator", "window"],
+    // Only tests use the fake device.
+    "eslint/no-restricted-imports": ["error", { "patterns": ["./test-support.ts", "*.test.ts"] }],
+
+    "eslint/max-lines-per-function": ["error", 60],
+    "eslint/max-statements": ["error", 16],
+    "eslint/one-var": ["error", "never"],
+    "typescript/array-type": ["error", { "default": "generic" }],
+    "typescript/explicit-function-return-type": [
+      "error",
+      { "allowExpressions": true, "allowTypedFunctionExpressions": true },
+    ],
+    "typescript/explicit-member-accessibility": ["error", { "accessibility": "no-public" }],
+    "unicorn/max-nested-calls": ["error", { "max": 4 }],
+  },
+  "overrides": [
+    {
+      "files": ["page/main.ts", "page/view.ts"],
+      "rules": { "eslint/no-restricted-globals": "off" },
+    },
+    {
+      "files": ["page/*.test.ts", "page/test-support.ts"],
+      "rules": {
+        // The fake device has the same API as WebUSB, which returns promises and class instances.
+        "effecttsgo/async-function": "off",
+        "eslint/require-await": "off",
+        "oxc/no-async-await": "off",
+        "typescript/no-unsafe-class-instance-assignment": "off",
+        "typescript/no-unsafe-type-assertion": "off",
+        "typescript/require-await": "off",
+
+        "eslint/no-restricted-imports": "off", // the fake device
+
+        "effecttsgo/prefer-effect-string": "off",
+        "effecttsgo/yield-in-call-argument": "off", // expect(yield* ...)
+        "typescript/explicit-function-return-type": "off",
+        "unicorn/numeric-separators-style": "off", // the numbers are bytes of a message
+      },
+    },
+  ],
+}

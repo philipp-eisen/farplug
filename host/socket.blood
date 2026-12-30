@@ -1,0 +1,80 @@
+/// A non-blocking socket with a buffer for each direction.
+namespace host
+
+priv const READ_LEN: u64 = 262144
+
+/// A socket stops reading while this many bytes wait, so a slow side slows the other side down.
+priv const BUFFER_LEN: u64 = 1048576
+
+priv linear struct Socket {
+    fd: std.os.Fd
+    token: std.sys.Token
+    received: std.bytes.Bytes
+    queued: std.bytes.Bytes
+    /// The other side closed the connection, or the connection failed.
+    ended: bool
+    watched: std.sys.Interest
+}
+
+priv fn open_socket(move fd: std.os.Fd, token: std.sys.Token) -> Socket {
+    Socket {
+        fd
+        token
+        received: std.bytes.Bytes.new()
+        queued: std.bytes.Bytes.new()
+        ended: false
+        watched: std.sys.Interest.empty()
+    }
+}
+
+/// Reads what is there now. A read without data is not an error.
+priv fn read_socket(mut socket: Socket) needs { std.sys.Net } {
+    if !wants_to_read(socket) { return }
+    let read = try { std.sys.Net.recv_upto(socket.fd, mut socket.received, READ_LEN)? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return,
+        std.sys.IoError { .. } => 0,
+    }
+    if read == 0 { socket.ended = true }
+}
+
+/// Writes as much as the connection takes now.
+priv fn write_socket(mut socket: Socket) needs { std.sys.Net } {
+    let sent: u64 = 0
+    while sent < socket.queued.len() {
+        sent += try { std.sys.Net.send_from(socket.fd, socket.queued, sent)? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => break,
+            std.sys.IoError { .. } => {
+                socket.ended = true
+                break
+            },
+        }
+    }
+    socket.queued.consume(sent)
+}
+
+priv fn has_room(socket: Socket) -> bool { socket.queued.len() < BUFFER_LEN }
+
+priv fn wants_to_read(socket: Socket) -> bool {
+    !socket.ended && socket.received.len() < BUFFER_LEN
+}
+
+/// Tells the poller what the socket waits for. An empty interest is not a valid registration.
+priv fn watch_socket(mut socket: Socket, mut poller: std.sys.Poller) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let interest = std.sys.Interest.empty()
+    if wants_to_read(socket) { interest = interest.with(.Readable) }
+    if socket.queued.len() > 0 && !socket.ended { interest = interest.with(.Writable) }
+    if interest == socket.watched { return }
+    if !socket.watched.is_empty() {
+        std.sys.Poll.deregister_fd(mut poller, socket.fd.borrow())?
+    }
+    if !interest.is_empty() {
+        std.sys.Poll.register_fd(mut poller, socket.fd.borrow(), socket.token, interest)?
+    }
+    socket.watched = interest
+}
+
+/// The poller stops watching a socket when it closes.
+priv fn close_socket(move socket: Socket) needs { std.sys.Net } {
+    let Socket { fd, .. } = move socket
+    std.sys.Net.close_quiet(move fd)
+}

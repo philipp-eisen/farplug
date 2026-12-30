@@ -1,0 +1,26 @@
+namespace host
+
+priv const STATUS: str = """
+    hub port sta spd dev      sockfd local_busid
+    hs  0000 006 003 00010001 000010 3-1
+    hs  0001 004 000 00000000 000000 0-0
+    ss  0008 004 000 00000000 000000 0-0
+    """
+
+test "free_port skips a port that has a device" {
+    assert free_port(STATUS, .High) == .Some(1)
+    assert free_port(STATUS, .Full) == .Some(1)
+}
+
+test "free_port finds a port on the hub for the speed" {
+    assert free_port(STATUS, .Super) == .Some(8)
+}
+
+test "free_port finds nothing when all ports have a device" {
+    assert free_port(STATUS.replace(" 004 ", " 006 "), .High) == .None
+}
+
+test "parse_speed knows only the speeds that the page sends" {
+    assert parse_speed("super") == .Some(.Super)
+    assert parse_speed("low") == .None
+}

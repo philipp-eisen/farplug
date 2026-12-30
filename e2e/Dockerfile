@@ -1,0 +1,5 @@
+# The kernel of this image has a simulated USB port (dummy_hcd) and the USB/IP client (vhci-hcd).
+FROM archlinux:base-20261227.0.654923
+RUN pacman -Syu --noconfirm --needed linux qemu-system-x86 virtiofsd chromium python-pyusb python-argcomplete python-requests python-pip usbutils busybox kmod iproute2 \
+  && pip install --break-system-packages --no-cache-dir virtme-ng \
+  && pacman -Scc --noconfirm

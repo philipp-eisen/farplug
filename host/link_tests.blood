@@ -1,0 +1,11 @@
+namespace host
+
+test "public_url finds the address in a line of the log" {
+    let line = "2026-01-01T00:00:00Z INF |  https://four-random-plain-words.trycloudflare.com     |"
+    assert public_url(line) == .Some("https://four-random-plain-words.trycloudflare.com")
+}
+
+test "public_url ignores the address of the service itself" {
+    assert public_url("ERR failed to request https://api.trycloudflare.com/tunnel: timeout") == .None
+    assert public_url("INF Registered tunnel connection connIndex=0") == .None
+}

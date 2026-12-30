@@ -2,13 +2,13 @@
 
 Ask someone to connect a USB device to their computer, and use it as if it were connected to yours.
 
-1. You start `usb-tunnel` and send the link that it prints.
+1. You start `usb-tunnel` and send the link that it prints. Cloudflare can take some minutes to publish the link.
 2. The other person opens the link in Chrome or Edge, connects the device, and selects it on the page. They install nothing.
 3. The device appears in `lsusb`, and your normal programs work with it.
 
 ## Install
 
-You need Linux, [`cloudflared`](https://github.com/cloudflare/cloudflared) and the kernel module `vhci-hcd`, which most distributions include. The other person can use macOS, Windows, Linux or ChromeOS.
+You need Linux, [`cloudflared`](https://github.com/cloudflare/cloudflared), `curl` and the kernel module `vhci-hcd`, which most distributions include. The other person can use macOS, Windows, Linux or ChromeOS.
 
 ```sh
 curl -fL https://github.com/philipp-eisen/usb-tunnel/releases/latest/download/usb-tunnel -o ~/.local/bin/usb-tunnel
@@ -29,7 +29,7 @@ If a program on the other computer uses the device, the page says so and waits. 
 ### iPhone and iPad
 
 1. Install `usbmuxd`, `libimobiledevice` and `ideviceinstaller` on your computer.
-2. If the page says that a Mac uses the phone, the other person runs `sudo killall usbmuxd` in Terminal.
+2. If the page says that another program uses the phone, the other person runs the command on the page. macOS starts `usbmuxd` again by itself, so the command can be necessary more than once.
 3. The other person taps Trust on the phone.
 4. Run `ideviceinstaller install App.ipa`. The app must be signed for this phone.
 
