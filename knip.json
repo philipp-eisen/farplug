@@ -3,5 +3,5 @@
   "entry": ["page/main.ts"],
   "project": ["page/**/*.ts"],
   "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
-  "ignoreBinaries": ["blood"]
+  "ignoreBinaries": ["blood", "ruff"]
 }
