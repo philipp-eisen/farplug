@@ -1,0 +1,23 @@
+# USB tunnel
+
+A web page lends a USB device to another computer, where the device looks like a local one.
+
+- `page/` runs in the browser of the person who has the device. It answers USB/IP requests with WebUSB. It is TypeScript with Effect.
+- `host/` runs on the computer that uses the device. It serves the page, opens a temporary Cloudflare link, and gives the USB/IP connection to the Linux driver `vhci-hcd`. It is Blood.
+- `e2e/` tests both parts in a virtual machine with a simulated USB device.
+
+The host does not look into the USB/IP data, and it knows nothing about types of devices. Keep it so.
+
+## Rules
+
+- Breaking changes are always fine. Choose simplicity over backward compatibility, always. There are no old versions to support.
+- Merge to `main` as soon as a change is ready. Always deploy from `main`. Each merge publishes a release.
+- Use Effect only where JavaScript is necessary, which is the page. Write native code in Blood.
+- Make an invariant a type or a lint rule, not a sentence in this file. All lint rules are errors. Turn a rule off only in `.oxlintrc.jsonc`, with the reason next to it.
+- This repository is public. Keep personal data and the names of private projects out.
+
+## Commands
+
+- `bun run build` builds the page and the program `dist/usb-tunnel`. Run it before `check`, because the host includes the built page.
+- `bun run check` runs the formatter, type checks, lint rules and unit tests of both parts.
+- `bun run test:e2e` runs the test in the virtual machine. It needs Docker and KVM. Add `--public` to use a real Cloudflare link.
