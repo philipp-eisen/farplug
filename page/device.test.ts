@@ -144,6 +144,22 @@ it.effect.each([
   }),
 );
 
+it.effect("drops the data of a read that starts during a configuration change", () =>
+  Effect.gen(function* () {
+    const { fake, start } = yield* openFake;
+    const change = yield* start(configure(2));
+    const cancelled = yield* start({});
+    yield* settle;
+    yield* Fiber.join(change);
+    yield* Fiber.interrupt(cancelled);
+    fake.receive(1);
+    const next = yield* start({});
+    yield* settle;
+    fake.receive(2);
+    expect(yield* Fiber.join(next)).toMatchObject({ data: bytes(2) });
+  }),
+);
+
 it.effect("resets the alternate when the same configuration is selected again", () =>
   Effect.gen(function* () {
     const { device, fake } = yield* openFake;

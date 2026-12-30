@@ -42,11 +42,18 @@ export const make = (
       }
       return;
     }
-    yield* releaseAll;
-    for (const usbInterface of interfaces()) {
-      onReset(usbInterface);
-    }
-    yield* attempt(() => device.selectConfiguration(value));
+    const previous = interfaces();
+    yield* releaseAll.pipe(
+      Effect.andThen(attempt(() => device.selectConfiguration(value))),
+      // At the end, because a read can still start during the change.
+      Effect.ensuring(
+        Effect.sync(() => {
+          for (const usbInterface of previous) {
+            onReset(usbInterface);
+          }
+        }),
+      ),
+    );
   });
 
   return { configure, selectAlternate };
