@@ -2,7 +2,8 @@ import { Effect, Fiber, Schedule } from "effect";
 
 import { attempt, UsbError } from "./usb.ts";
 
-const RETRY_INTERVAL = "500 millis";
+/** Short, because macOS starts its own program again as soon as the person stops it. */
+const RETRY_INTERVAL = "50 millis";
 
 /** What the page tells the person about the device. */
 export interface Listener {

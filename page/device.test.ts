@@ -78,7 +78,7 @@ it.effect("waits while another program uses the interface", () =>
     const write = yield* start({ data: bytes(1), isInput: false });
     yield* settle;
     expect(fake.calls).toStrictEqual(["open", "refuse"]);
-    yield* TestClock.adjust("500 millis");
+    yield* TestClock.adjust("50 millis");
     yield* settle;
     expect(yield* Fiber.join(write)).toMatchObject({ length: 1, status: 0 });
     expect(fake.calls).toStrictEqual(["open", "refuse", "claim 0", "out 1 1"]);
