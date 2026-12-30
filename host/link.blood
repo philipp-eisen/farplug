@@ -3,7 +3,7 @@ namespace host
 
 priv const DOMAIN: str = ".trycloudflare.com"
 priv const CONNECTED: str = "Registered tunnel connection"
-priv const PROBLEM: str = " ERR "
+priv const NO_PROBLEM: str = " INF "
 
 /// Any server of Cloudflare can answer for the new address. This one always has a name.
 priv const EDGE: str = "api.trycloudflare.com"
@@ -25,7 +25,7 @@ priv struct Link {
 @derive(Copy, Eq)
 priv enum LinkState { Connecting, Publishing, Ready }
 
-/// `cloudflared` ended. The problem is the last error in its log.
+/// `cloudflared` ended. The problem is the last line of its log that is not information.
 priv struct LinkClosed { problem: str }
 
 /// Makes a public address for the HTTP server on `port`. The empty configuration keeps the
@@ -90,7 +90,7 @@ priv fn read_log(mut link: Link) needs { std.sys.Process, std.sys.Stdio } fails 
     let lines = std.text.from_utf8_lossy(link.log.view_range(0, end))
     link.log.consume(end + 1)
     for line in lines.lines() {
-        if line.contains(PROBLEM) { link.problem = printable(line) }
+        if !line.is_empty() && !line.contains(NO_PROBLEM) { link.problem = printable(line) }
         if public_url(line) is .Some(url) { link.url = "$url${link.path}" }
         if link.state == .Connecting && !link.url.is_empty() && line.contains(CONNECTED) {
             std.sys.Stdio.eprintln("Cloudflare publishes the link now. This can take some minutes.")

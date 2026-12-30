@@ -1,11 +1,13 @@
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 
 import { type Listener, make as makeClaims } from "./claims.ts";
+import { make as makeConfiguration } from "./configuration.ts";
 import { makeControl } from "./control.ts";
 import { type Input, make as makeInput } from "./input.ts";
-import { inputOutcome, outputOutcome } from "./outcome.ts";
+import { inputOutcome } from "./outcome.ts";
+import { make as makeWrite } from "./output.ts";
 import { attempt } from "./usb.ts";
-import { EMPTY, failed, Flag, type Outcome, Status, type Submit } from "./usbip.ts";
+import { failed, type Outcome, Status, type Submit } from "./usbip.ts";
 
 /** Opens the device until the scope closes. */
 export const open = Effect.fnUntraced(function* (device: USBDevice, listener: Listener) {
@@ -14,26 +16,22 @@ export const open = Effect.fnUntraced(function* (device: USBDevice, listener: Li
     () => Effect.ignore(attempt(() => device.close())),
   );
   const scope = yield* Effect.scope;
-  const claims = yield* makeClaims(device, listener);
-  const { claimEndpoint } = claims;
-  const control = makeControl(device, claims);
   const inputs = new Map<number, Input>();
-
-  const write = Effect.fnUntraced(function* ({ data, endpoint, flags }: Submit) {
-    const { packetSize } = yield* claimEndpoint(endpoint, "out");
-    const needsEnd =
-      (flags & Flag.zeroPacket) !== 0 && data.byteLength > 0 && data.byteLength % packetSize === 0;
-    const [result] = yield* attempt(() =>
-      Promise.all([
-        device.transferOut(endpoint, data),
-        needsEnd ? device.transferOut(endpoint, EMPTY) : undefined,
-      ]),
-    );
-    return outputOutcome(result);
+  const claims = yield* makeClaims(device, listener);
+  const configuration = makeConfiguration(device, claims, ({ alternates }) => {
+    for (const { direction, endpointNumber } of alternates.flatMap(({ endpoints }) => endpoints)) {
+      if (direction === "in") {
+        inputs.delete(endpointNumber);
+      }
+    }
   });
+  const control = makeControl(device, claims, configuration);
+  const write = makeWrite(device, claims);
+  // Some of these transfers wait for a claim, and the later ones must not pass them.
+  const controlOrder = yield* Semaphore.make(1);
 
   const transferIn = (endpoint: number, length: number): Effect.Effect<Outcome> =>
-    claimEndpoint(endpoint, "in").pipe(
+    claims.claimEndpoint(endpoint, "in").pipe(
       Effect.andThen(attempt(() => device.transferIn(endpoint, length))),
       Effect.map(inputOutcome),
       Effect.orElseSucceed(() => failed(Status.gone)),
@@ -47,7 +45,9 @@ export const open = Effect.fnUntraced(function* (device: USBDevice, listener: Li
 
   const submit = (request: Submit): Effect.Effect<Outcome> => {
     if (request.endpoint === 0) {
-      return Effect.orElseSucceed(control(request), () => failed(Status.stalled));
+      return controlOrder
+        .withPermit(control(request))
+        .pipe(Effect.orElseSucceed(() => failed(Status.stalled)));
     }
     if (request.isIsochronous) {
       return Effect.succeed(failed(Status.stalled));

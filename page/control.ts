@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import type { Claims } from "./claims.ts";
+import type { Configuration } from "./configuration.ts";
 import { inputOutcome, outputOutcome } from "./outcome.ts";
 import { attempt, type UsbError } from "./usb.ts";
 import { failed, type Outcome, type Setup, Status, type Submit } from "./usbip.ts";
@@ -17,7 +18,8 @@ const endpointOf = (index: number): { direction: USBDirection; number: number } 
 /** The transfers to endpoint zero, which every device has. */
 export const makeControl = (
   device: USBDevice,
-  { claim, claimEndpoint, configure }: Claims,
+  { claim, claimEndpoint }: Claims,
+  { configure, selectAlternate }: Configuration,
 ): ((request: Submit) => Effect.Effect<Outcome, UsbError>) => {
   /** The browser must know about these requests, so it has a method for each. */
   const change = (setup: Setup): Effect.Effect<void, UsbError> | undefined => {
@@ -26,8 +28,7 @@ export const makeControl = (
       return configure(value);
     }
     if (requestType === 0x01 && request === 11) {
-      const select = attempt(() => device.selectAlternateInterface(index, value));
-      return Effect.andThen(claim(index), select);
+      return selectAlternate(index, value);
     }
     if (requestType === 0x02 && request === 1 && value === 0) {
       const { direction, number } = endpointOf(index);

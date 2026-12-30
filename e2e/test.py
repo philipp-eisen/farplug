@@ -148,6 +148,13 @@ def prepare_kernel() -> None:
     modprobe("dummy_hcd")
 
 
+def link_in(line: str) -> str | None:
+    """Shows a line of the program, and gives the link if the line has it."""
+    print(line, end="", flush=True)
+    found = re.search(r"https://\S+", line)
+    return found and found[0]
+
+
 def start_program() -> tuple[subprocess.Popen, str]:
     """Starts the program and gives the link that the browser can open."""
     environment = {**os.environ, "E2E_ORIGIN": str(ORIGIN)}
@@ -157,7 +164,7 @@ def start_program() -> tuple[subprocess.Popen, str]:
         [HERE.parent / "dist/usb-tunnel"], env=environment, stderr=subprocess.PIPE, text=True
     )
     started = time.monotonic()
-    link = next(m[0] for line in program.stderr if (m := re.search(r"https://\S+", line)))
+    link = next(found for line in program.stderr if (found := link_in(line)))
     print(f"MEASURED {time.monotonic() - started:.1f} s until the link works", flush=True)
     if IS_PUBLIC:
         return program, link

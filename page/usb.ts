@@ -7,9 +7,9 @@ export class UsbError extends Schema.TaggedError<UsbError, { readonly brand: uni
   "UsbError",
   { cause: Schema.Defect() },
 ) {
-  /** The browser never lends some types of interface, for example those of keyboards. */
-  get isProtected(): boolean {
-    return this.cause instanceof DOMException && this.cause.name === "SecurityError";
+  /** Another program uses the interface. Every other failure of a claim is permanent. */
+  get isBusy(): boolean {
+    return this.cause instanceof DOMException && this.cause.name === "NetworkError";
   }
 }
 

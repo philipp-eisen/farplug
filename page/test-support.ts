@@ -19,11 +19,20 @@ export class FakeDevice {
   readonly calls: Array<string> = [];
   /** The reads that did not finish yet. */
   readonly reads: Array<Result> = [];
+  /** How the next writes end. The others end without a failure. */
+  readonly writeStatuses: Array<USBTransferStatus> = [];
   /** The next claims fail with these errors. */
   readonly refusals: Array<DOMException> = [];
   configuration = {
     configurationValue: 1,
-    interfaces: [{ alternate: { endpoints: ENDPOINTS }, claimed: false, interfaceNumber: 0 }],
+    interfaces: [
+      {
+        alternate: { alternateSetting: 0, endpoints: ENDPOINTS },
+        alternates: [{ alternateSetting: 0, endpoints: ENDPOINTS }],
+        claimed: false,
+        interfaceNumber: 0,
+      },
+    ],
   };
 
   async open(): Promise<void> {
@@ -52,6 +61,9 @@ export class FakeDevice {
 
   async selectAlternateInterface(interfaceNumber: number, value: number): Promise<void> {
     this.calls.push(`alternate ${interfaceNumber} ${value}`);
+    for (const { alternate } of this.configuration.interfaces) {
+      alternate.alternateSetting = value;
+    }
   }
 
   async clearHalt(direction: USBDirection, endpoint: number): Promise<void> {
@@ -83,7 +95,7 @@ export class FakeDevice {
 
   async transferOut(endpoint: number, data: Uint8Array): Promise<USBOutTransferResult> {
     this.calls.push(`out ${endpoint} ${data.byteLength}`);
-    return { bytesWritten: data.byteLength, status: "ok" };
+    return { bytesWritten: data.byteLength, status: this.writeStatuses.shift() ?? "ok" };
   }
 
   /** Finishes the oldest read. */

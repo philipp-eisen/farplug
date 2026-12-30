@@ -17,7 +17,7 @@ export interface Claims {
     number: number,
     direction: USBDirection,
   ) => Effect.Effect<USBEndpoint, UsbError>;
-  readonly configure: (value: number) => Effect.Effect<void, UsbError>;
+  readonly releaseAll: Effect.Effect<void, UsbError>;
 }
 
 /**
@@ -31,10 +31,12 @@ export const make = Effect.fnUntraced(function* (device: USBDevice, listener: Li
 
   const start = (interfaceNumber: number): Effect.Effect<Fiber.Fiber<void, UsbError>> =>
     attempt(() => device.claimInterface(interfaceNumber)).pipe(
-      Effect.tapError(({ isProtected }) => (isProtected ? Effect.void : listener.onBusy)),
+      // The browser refuses to change the configuration during a claim.
+      Effect.uninterruptible,
+      Effect.tapError(({ isBusy }) => (isBusy ? listener.onBusy : Effect.void)),
       Effect.retry({
         schedule: Schedule.spaced(RETRY_INTERVAL),
-        while: ({ isProtected }) => !isProtected,
+        while: ({ isBusy }) => isBusy,
       }),
       Effect.andThen(listener.onFree),
       Effect.forkIn(scope, { startImmediately: true }),
@@ -43,7 +45,8 @@ export const make = Effect.fnUntraced(function* (device: USBDevice, listener: Li
   const claim = Effect.fnUntraced(function* (interfaceNumber: number) {
     const claiming = claims.get(interfaceNumber) ?? (yield* start(interfaceNumber));
     claims.set(interfaceNumber, claiming);
-    yield* Fiber.join(claiming);
+    // A new configuration interrupts the claim, but the transfer must still get an answer.
+    yield* Fiber.join(claiming).pipe(Effect.catchCause((cause) => UsbError.make({ cause })));
   });
 
   const claimEndpoint = Effect.fnUntraced(function* (number: number, direction: USBDirection) {
@@ -59,11 +62,7 @@ export const make = Effect.fnUntraced(function* (device: USBDevice, listener: Li
     return yield* UsbError.make({ cause: `No ${direction} endpoint ${number}` });
   });
 
-  const configure = Effect.fnUntraced(function* (value: number) {
-    // Zero removes the configuration, which the kernel does when a program lets go of the device.
-    if (value === 0 || value === device.configuration?.configurationValue) {
-      return;
-    }
+  const releaseAll = Effect.gen(function* () {
     yield* Fiber.interruptAll(claims.values());
     claims.clear();
     for (const { claimed, interfaceNumber } of device.configuration?.interfaces ?? []) {
@@ -71,8 +70,7 @@ export const make = Effect.fnUntraced(function* (device: USBDevice, listener: Li
         yield* attempt(() => device.releaseInterface(interfaceNumber));
       }
     }
-    yield* attempt(() => device.selectConfiguration(value));
   });
 
-  return { claim, claimEndpoint, configure } satisfies Claims;
+  return { claim, claimEndpoint, releaseAll } satisfies Claims;
 });

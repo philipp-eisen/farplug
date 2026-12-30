@@ -18,27 +18,31 @@ priv linear struct Relay {
     pinged_at: u64
 }
 
-/// Moves everything that is ready. The relay is finished when one of its sockets has ended.
+/// Moves everything that is ready. The relay is finished when one of its sockets has ended. Data
+/// stays in a buffer only while the other socket has unsent data, so the poller wakes the relay.
 priv fn run_relay(mut relay: Relay, now: u64) needs { std.sys.Net } {
+    let known = relay.page.received.len()
     read_socket(mut relay.page)
     read_socket(mut relay.kernel)
-    if relay.page.received.len() > 0 { relay.heard_at = now }
+    // While the kernel is slow, the relay does not listen, so the page only seems silent.
+    if relay.page.received.len() > known || !has_room(relay.kernel) { relay.heard_at = now }
     receive_messages(mut relay)
+    write_socket(mut relay.page)
     if relay.kernel.received.len() > 0 && has_room(relay.page) {
         http.ws_encode_frame_into(mut relay.page.queued, true, http.WS_OPCODE_BINARY, relay.kernel.received, .None)
         relay.kernel.received.clear()
+        write_socket(mut relay.page)
     }
     if now - relay.heard_at > SILENCE_LIMIT_NS { relay.page.ended = true }
     if now - relay.pinged_at > PING_INTERVAL_NS {
         relay.pinged_at = now
         http.ws_encode_frame_into(mut relay.page.queued, true, http.WS_OPCODE_PING, [], .None)
     }
-    write_socket(mut relay.page)
-    write_socket(mut relay.kernel)
 }
 
-priv fn receive_messages(mut relay: Relay) {
+priv fn receive_messages(mut relay: Relay) needs { std.sys.Net } {
     let at: u64 = 0
+    write_socket(mut relay.kernel)
     while has_room(relay.kernel) {
         let rest = relay.page.received.view_range(at, relay.page.received.len())
         match http.ws_decode_frame(rest, MAX_MESSAGE_LEN) {
@@ -46,7 +50,10 @@ priv fn receive_messages(mut relay: Relay) {
             .Frame { frame, consumed } => {
                 at += consumed
                 match frame.opcode {
-                    http.WS_OPCODE_BINARY | http.WS_OPCODE_CONTINUATION => relay.kernel.queued.push_bytes(frame.payload)
+                    http.WS_OPCODE_BINARY | http.WS_OPCODE_CONTINUATION => {
+                        relay.kernel.queued.push_bytes(frame.payload)
+                        write_socket(mut relay.kernel)
+                    }
                     http.WS_OPCODE_PONG => ()
                     _ => {
                         relay.page.ended = true
