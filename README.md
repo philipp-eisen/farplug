@@ -15,6 +15,7 @@ You need [`cloudflared`](https://github.com/cloudflare/cloudflared) and `curl`. 
 You need the kernel module `vhci-hcd`, which most distributions include.
 
 ```sh
+mkdir -p ~/.local/bin
 curl -fL https://github.com/philipp-eisen/usb-tunnel/releases/latest/download/usb-tunnel-linux-x86_64 -o ~/.local/bin/usb-tunnel
 chmod +x ~/.local/bin/usb-tunnel
 usb-tunnel
@@ -27,6 +28,7 @@ The program asks for `sudo` once after each restart of the computer, to turn on 
 You need a Mac with Apple silicon. Apple lets only programs with a special permission make virtual USB ports. [`usbip.app`](https://github.com/karstx/usbip-macos/releases) by Karolis Stasaitis has this permission. Put it in `/Applications`. You do not have to open it, because `usb-tunnel` starts it for each device.
 
 ```sh
+mkdir -p ~/.local/bin
 curl -fL https://github.com/philipp-eisen/usb-tunnel/releases/latest/download/usb-tunnel-macos-arm64 -o ~/.local/bin/usb-tunnel
 chmod +x ~/.local/bin/usb-tunnel
 usb-tunnel

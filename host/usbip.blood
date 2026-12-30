@@ -5,7 +5,8 @@ namespace host
 
 priv const CLIENT: str = "/Applications/usbip.app/Contents/MacOS/usbip-macos"
 
-/// How long the client can take to start.
+/// How long the client can take until it has the device. The other devices wait for it, but it needs
+/// only some hundredths of a second.
 priv const START_TURNS: u64 = 500
 priv const START_TURN_NS: u64 = 10_000_000
 
@@ -47,38 +48,44 @@ priv fn attach_with_client(speed: Speed) -> Attachment needs { std.sys.Net, std.
     }
     let client = std.sys.spawn_io(command, options)?
     errdefer client.abort()
-    let list = accept_client(listener, mut client)?
+    std.sys.Net.set_nonblocking(listener, true)?
+    let turns = START_TURNS
+    let list = accept_client(listener, mut client, mut turns)?
     defer std.sys.Net.close_quiet(move list)
-    answer(list, LIST_REQUEST_LEN, device_list(speed))?
-    let socket = accept_client(listener, mut client)?
+    answer(list, LIST_REQUEST_LEN, device_list(speed), mut client, mut turns)?
+    let socket = accept_client(listener, mut client, mut turns)?
     errdefer std.sys.Net.close_quiet(move socket)
-    answer(socket, IMPORT_REQUEST_LEN, imported_device(speed))?
-    std.sys.Net.set_nonblocking(socket, true)?
+    answer(socket, IMPORT_REQUEST_LEN, imported_device(speed), mut client, mut turns)?
     Attachment { socket, client: .Some(client) }
 }
 
-/// Waits for a connection of the client, but not after the client ended.
-priv fn accept_client(listener: std.os.Fd, mut client: std.sys.IoChild) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
-    std.sys.Net.set_nonblocking(listener, true)?
-    for _ in 0..START_TURNS {
-        if (try std.sys.Net.accept_nonblocking(listener)).ok() is .Some(fd) {
-            errdefer std.sys.Net.close_quiet(move fd)
-            std.sys.Net.set_nonblocking(fd, false)?
-            return fd
-        }
-        if client.wait_within(START_TURN_NS)?.is_some() { break }
+priv fn accept_client(listener: std.os.Fd, mut client: std.sys.IoChild, mut turns: u64) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    loop {
+        if (try std.sys.Net.accept_nonblocking(listener)).ok() is .Some(fd) { return fd }
+        wait_turn(mut client, mut turns)?
     }
-    fail std.sys.io_of(std.os.ETIMEDOUT, CLIENT)
 }
 
 /// Sends the reply after the whole request arrived. There is only one possible request.
-priv fn answer(fd: std.os.Fd, request_len: u64, reply: std.bytes.Bytes) needs { std.sys.Net } fails { std.sys.IoError } {
+priv fn answer(fd: std.os.Fd, request_len: u64, reply: std.bytes.Bytes, mut client: std.sys.IoChild, mut turns: u64) needs { std.sys.Net } fails { std.sys.IoError } {
     let request = std.bytes.Bytes.new()
     while request.len() < request_len {
-        let read = std.sys.Net.recv_upto(fd, mut request, request_len - request.len())?
+        let read = std.sys.Net.recv_upto(fd, mut request, request_len - request.len()) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                wait_turn(mut client, mut turns)?
+                continue
+            }
+            e => fail e
+        }
         if read == 0 { fail std.sys.io_of(std.os.ECONNRESET, CLIENT) }
     }
     std.sys.Net.send(fd, reply)?
+}
+
+/// Gives the client some time, but not after it ended or used all its turns.
+priv fn wait_turn(mut client: std.sys.IoChild, mut turns: u64) fails { std.sys.IoError } {
+    if turns == 0 || client.wait_within(START_TURN_NS)?.is_some() { fail std.sys.io_of(std.os.ETIMEDOUT, CLIENT) }
+    turns -= 1
 }
 
 priv fn device_list(speed: Speed) -> std.bytes.Bytes {
