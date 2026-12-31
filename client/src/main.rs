@@ -1,9 +1,15 @@
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use iroh::{Endpoint, endpoint::presets};
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    time::timeout,
+};
 use usb_tunnel::{
     borrow::{self, borrow},
     helper::Helper,
@@ -12,6 +18,9 @@ use usb_tunnel::{
     request::{Code, Request, Secret},
     wire,
 };
+
+/// The relay normally answers in about one second.
+const ONLINE_WITHIN: Duration = Duration::from_secs(20);
 
 /// Use a USB device that is connected to another computer.
 #[derive(Parser)]
@@ -71,7 +80,10 @@ async fn stopped() -> Result<()> {
 
 async fn request_device(endpoint: &Endpoint) -> Result<()> {
     let ports = SystemPorts::prepare()?;
-    endpoint.online().await;
+    timeout(ONLINE_WITHIN, endpoint.online())
+        .await
+        .ok()
+        .context("The relay on the internet does not answer. Check the connection and try again.")?;
     let secret = Secret::random();
     let code = Code { borrower: endpoint.id(), secret: secret.clone() };
     println!("The person who has the device runs this command:\n\n  usb-tunnel lend {code}\n");
