@@ -18,7 +18,7 @@ import time
 
 import usb.core
 
-from shared import check_device, wait_for
+from shared import check_device, load_virtual_ports, wait_for
 from simulated_device import PRODUCT, VENDOR
 
 HERE = pathlib.Path(__file__).parent
@@ -82,7 +82,7 @@ def use(first_seen: float) -> None:
 def main() -> None:
     """Lends the device, disconnects and connects it, and stops the loan."""
     if sys.platform == "linux":
-        subprocess.run(["modprobe", "vhci-hcd"], check=True)
+        load_virtual_ports()
     with tempfile.TemporaryDirectory() as directory:
         unplug = pathlib.Path(directory) / "unplug"
         borrower = Client("request")
