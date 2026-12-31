@@ -1,12 +1,18 @@
 #!/bin/sh
-# Runs the test for this operating system. Linux needs Docker and KVM, because the test uses kernel
-# drivers in a virtual machine. macOS needs `usbip.app` and Chrome.
+# Runs a test for this operating system: `client` for the client, or nothing for the web page. Linux
+# needs Docker and KVM, because the test uses kernel drivers in a virtual machine. macOS needs
+# `usbip.app`, and Chrome for the web page.
 set -eu
 cd "$(dirname "$0")/.."
-if [ "$(uname)" = Darwin ]; then exec uv run --script e2e/macos.py "$@"; fi
+test="$(uname | tr '[:upper:]' '[:lower:]')"
+if [ "${1:-}" = client ]; then test=client; shift; fi
+if [ "$(uname)" = Darwin ]; then
+  if [ "$test" = darwin ]; then test=macos; fi
+  exec uv run --script "e2e/$test.py" "$@"
+fi
 volumes=""
 if [ "${1:-}" = --public ]; then volumes="--volume $(mise which cloudflared):/usr/local/bin/cloudflared:ro"; fi
 docker build --quiet --tag usb-tunnel-e2e e2e > /dev/null
 exec docker run --rm --device /dev/kvm --tmpfs /tmp:exec --volume "$PWD:/work:ro" $volumes usb-tunnel-e2e \
   sh -c 'exec vng --run /usr/lib/modules/*/vmlinuz --rw --force-9p --disable-microvm --memory 3G \
-    --cpus 4 --user root --network user --exec "python3 /work/e2e/linux.py $*"' sh "$@"
+    --cpus 4 --user root --network user --exec "python3 /work/e2e/$*"' sh "$test.py" "$@"
