@@ -15,7 +15,13 @@ import time
 
 from simulated_device import PRODUCT, STRINGS, VENDOR, Transfers
 
-DESCRIPTION = {"name": STRINGS[1], "vendor": VENDOR, "product": PRODUCT, "speed": "high"}
+DESCRIPTION = {
+    "name": STRINGS[1],
+    "vendor": VENDOR,
+    "product": PRODUCT,
+    "speed": "high",
+    "id": 0x10001,
+}
 UNPLUG = pathlib.Path(os.environ["UNPLUG"])
 
 

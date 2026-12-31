@@ -18,10 +18,7 @@ use tokio::{
     time::timeout,
 };
 
-use crate::{
-    borrow::Ports,
-    device::{Device, Speed},
-};
+use crate::{borrow::Ports, device::Device};
 
 const CLIENT: &str = "/Applications/usbip.app/Contents/MacOS/usbip-macos";
 const START_WITHIN: Duration = Duration::from_secs(5);
@@ -63,7 +60,7 @@ impl Ports for SystemPorts {
             .stdout(Stdio::null())
             .kill_on_drop(true)
             .spawn()?;
-        let socket = timeout(START_WITHIN, introduce(&listener, device.speed))
+        let socket = timeout(START_WITHIN, introduce(&listener, device))
             .await
             .map_err(|_| io::Error::other("usbip.app did not take the device."))??;
         Ok(Port { socket, _client: client })
@@ -72,13 +69,13 @@ impl Ports for SystemPorts {
 
 /// The client asks for the list of devices on one connection, and for the device on the next. The
 /// second one then has the requests of macOS.
-async fn introduce(listener: &TcpListener, speed: Speed) -> io::Result<TcpStream> {
+async fn introduce(listener: &TcpListener, device: &Device) -> io::Result<TcpStream> {
     let (mut list, _) = listener.accept().await?;
     list.read_exact(&mut [0; LIST_REQUEST]).await?;
-    list.write_all(&[&reply(LIST_REPLY)[..], &1_u32.to_be_bytes(), &description(speed)].concat()).await?;
+    list.write_all(&[&reply(LIST_REPLY)[..], &1_u32.to_be_bytes(), &description(device)].concat()).await?;
     let (mut socket, _) = listener.accept().await?;
     socket.read_exact(&mut [0; IMPORT_REQUEST]).await?;
-    socket.write_all(&[&reply(IMPORT_REPLY)[..], &description(speed)].concat()).await?;
+    socket.write_all(&[&reply(IMPORT_REPLY)[..], &description(device)].concat()).await?;
     socket.set_nodelay(true)?;
     Ok(socket)
 }
@@ -92,10 +89,10 @@ fn reply(code: u16) -> [u8; 8] {
 
 /// Path (256 bytes), bus ID (32), bus, device, speed, and 12 bytes about the kind of the device. The
 /// client does not use the last ones, because it reads the descriptors of the device later.
-fn description(speed: Speed) -> [u8; 312] {
+fn description(device: &Device) -> [u8; 312] {
     let mut bytes = [0; 312];
     bytes[256..256 + BUS_ID.len()].copy_from_slice(BUS_ID.as_bytes());
-    for (at, number) in [(288, 1), (292, 1), (296, speed.code())] {
+    for (at, number) in [(288, device.id >> 16), (292, device.id & 0xffff), (296, device.speed.code())] {
         bytes[at..at + 4].copy_from_slice(&number.to_be_bytes());
     }
     bytes

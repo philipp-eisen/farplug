@@ -13,8 +13,6 @@ use crate::{
 const VHCI: &str = "/sys/devices/platform/vhci_hcd.0";
 /// The state of a port without a device, as the kernel writes it.
 const FREE: &str = "004";
-/// The kernel puts this number in each request. A stream has only one device, so nobody reads it.
-const DEVICE_ID: u32 = 0x1_0001;
 
 #[derive(Clone)]
 pub struct SystemPorts(());
@@ -44,7 +42,7 @@ impl Ports for SystemPorts {
             .ok_or_else(|| io::Error::other("All virtual USB ports are in use."))?;
         let (ours, kernels) = std::os::unix::net::UnixStream::pair()?;
         // The kernel keeps its own reference to the socket after the write.
-        let request = format!("{port} {} {DEVICE_ID} {}", kernels.as_raw_fd(), device.speed.code());
+        let request = format!("{port} {} {} {}", kernels.as_raw_fd(), device.id, device.speed.code());
         fs::write(Path::new(VHCI).join("attach"), request)?;
         ours.set_nonblocking(true)?;
         UnixStream::from_std(ours)

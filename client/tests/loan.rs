@@ -32,7 +32,7 @@ async fn computer(key: &SecretKey) -> Endpoint {
 }
 
 fn phone() -> Device {
-    Device { name: "Phone".to_owned().into(), vendor: 1, product: 2, speed: Speed::High }
+    Device { name: "Phone".to_owned().into(), vendor: 1, product: 2, speed: Speed::High, id: 0x1_0002 }
 }
 
 /// Gives the other end of each attached device to the test.
