@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../client"
 if [ "$(uname)" = Darwin ]; then
   cargo build --locked
   clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -O2 -mmacosx-version-min=13.0 \
-    -framework Foundation -framework IOKit -framework IOUSBHost helper/macos.m -o target/debug/usb-tunnel-helper
+    -framework Foundation -framework IOKit -framework IOUSBHost helper/macos.m -o target/debug/farplug-helper
 else
   cargo build --locked --workspace
 fi

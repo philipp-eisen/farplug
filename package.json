@@ -1,9 +1,9 @@
 {
-  "name": "usb-tunnel",
+  "name": "farplug",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun run build:page && cd host && blood pkg fetch && blood build -o ../dist/usb-tunnel",
+    "build": "bun run build:page && cd host && blood pkg fetch && blood build -o ../dist/farplug",
     "build:client": "scripts/build-client",
     "build:page": "bun build page/index.html --compile --target=browser --minify --outdir=dist && scripts/embed-page",
     "check": "bun run check:page && bun run check:host && bun run check:client && bun run check:e2e",

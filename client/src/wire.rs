@@ -15,7 +15,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::request::{Refusal, Secret};
 
-pub const PROTOCOL: &[u8] = b"usb-tunnel/1";
+pub const PROTOCOL: &[u8] = b"farplug/1";
 
 /// How long both computers try to continue a loan after they lost the connection.
 pub const RETURN_WITHIN: Duration = Duration::from_mins(5);

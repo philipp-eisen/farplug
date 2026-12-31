@@ -12,7 +12,7 @@ if [ "$(uname)" = Darwin ]; then
 fi
 volumes=""
 if [ "${1:-}" = --public ]; then volumes="--volume $(mise which cloudflared):/usr/local/bin/cloudflared:ro"; fi
-docker build --quiet --tag usb-tunnel-e2e e2e > /dev/null
-exec docker run --rm --device /dev/kvm --tmpfs /tmp:exec --volume "$PWD:/work:ro" $volumes usb-tunnel-e2e \
+docker build --quiet --tag farplug-e2e e2e > /dev/null
+exec docker run --rm --device /dev/kvm --tmpfs /tmp:exec --volume "$PWD:/work:ro" $volumes farplug-e2e \
   sh -c 'exec vng --run /usr/lib/modules/*/vmlinuz --rw --force-9p --disable-microvm --memory 3G \
     --cpus 4 --user root --network user --exec "python3 /work/e2e/$*"' sh "$test.py" "$@"

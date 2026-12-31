@@ -3275,7 +3275,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "usb-tunnel"
+name = "farplug"
 version = "0.0.0"
 dependencies = [
  "anyhow",
@@ -3292,7 +3292,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "usb-tunnel-helper"
+name = "farplug-helper"
 version = "0.0.0"
 dependencies = [
  "serde_json",

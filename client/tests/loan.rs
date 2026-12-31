@@ -5,18 +5,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, endpoint::presets};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex, split},
-    sync::mpsc,
-    time::timeout,
-};
-use usb_tunnel::{
+use farplug::{
     borrow::{self, End, Ports, borrow},
     device::{Device, Speed},
     lend::{self, Source, lend},
     request::{Refusal, Request, Secret},
     wire,
+};
+use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, endpoint::presets};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex, split},
+    sync::mpsc,
+    time::timeout,
 };
 
 const SOON: Duration = Duration::from_secs(20);

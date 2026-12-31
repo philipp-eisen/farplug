@@ -1,11 +1,11 @@
 [package]
-name = "usb-tunnel-helper"
+name = "farplug-helper"
 version = "0.0.0"
 edition = "2024"
 publish = false
 
 [[bin]]
-name = "usb-tunnel-helper"
+name = "farplug-helper"
 path = "linux.rs"
 
 [dependencies]
