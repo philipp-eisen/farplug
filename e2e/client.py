@@ -129,6 +129,11 @@ def main() -> None:
             if IS_LINUX:
                 wait_for("the lender has its device again", is_returned)
             print("PASSED", flush=True)
+        except BaseException:
+            if IS_LINUX:
+                messages = subprocess.run(["dmesg"], capture_output=True, text=True, check=True)
+                print(*messages.stdout.splitlines()[-60:], sep="\n", flush=True)
+            raise
         finally:
             lender.process.kill()
             borrower.process.kill()
