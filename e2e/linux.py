@@ -16,7 +16,6 @@ import usb.core
 from shared import (
     check_device,
     find_device,
-    load_virtual_ports,
     modprobe,
     start_program,
     wait_for,
@@ -84,7 +83,7 @@ def lend_and_use() -> None:
 
 def main() -> None:
     """Lends the device twice, because it must also work after a new connection."""
-    load_virtual_ports()
+    modprobe("vhci-hcd")
     modprobe("dummy_hcd")
     program, link = start_program()
     try:

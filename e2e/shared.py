@@ -36,12 +36,6 @@ def modprobe(*arguments: str) -> None:
     subprocess.run(["modprobe", *arguments], check=True)
 
 
-def load_virtual_ports() -> None:
-    """Loads the driver for lent devices, and keeps the kernel's own away from the test device."""
-    pathlib.Path("/etc/modprobe.d/usbtest.conf").write_text("blacklist usbtest\n")
-    modprobe("vhci-hcd")
-
-
 def find_device(controller: str) -> usb.core.Device | None:
     """Finds the device that is connected to this USB controller."""
     for device in usb.core.find(find_all=True, idVendor=VENDOR, idProduct=PRODUCT):
