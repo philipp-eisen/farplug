@@ -1,0 +1,52 @@
+/// The part of the operating system that makes a USB device from a stream of USB/IP requests and
+/// answers. The rest of the program is the same on each operating system.
+namespace host
+
+/// The numbers of the USB/IP protocol for the speed of a device.
+@derive(Copy, Eq, Show)
+priv enum Speed { Full, High, Super }
+
+priv fn speed_code(speed: Speed) -> u32 {
+    match speed {
+        .Full => 2
+        .High => 3
+        .Super => 5
+    }
+}
+
+priv fn parse_speed(name: str) -> Option<Speed> {
+    if name == "full" { .Some(.Full) }
+    else if name == "high" { .Some(.High) }
+    else if name == "super" { .Some(.Super) }
+    else { .None }
+}
+
+/// One attached device. The driver sends its requests on the socket.
+priv linear struct Attachment {
+    socket: std.os.Fd
+    /// The program that has the device, if it is not the kernel.
+    client: Option<std.sys.IoChild>
+}
+
+@derive(Copy)
+priv struct NoFreePort {}
+
+priv fn prepare_driver() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero } {
+    match std.os.target() {
+        .MacOs => find_client()?
+        _ => prepare_vhci()?
+    }
+}
+
+/// Connects a device to a virtual USB port.
+priv fn attach_device(speed: Speed) -> Attachment needs { std.sys.Fs, std.sys.Net, std.sys.Process } fails { std.sys.IoError, NoFreePort } {
+    match std.os.target() {
+        .MacOs => attach_with_client(speed)?
+        _ => Attachment { socket: attach_to_vhci(speed)?, client: .None }
+    }
+}
+
+/// Listens on a free port that only this computer can reach.
+priv fn listen_locally() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
+}

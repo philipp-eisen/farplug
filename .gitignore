@@ -2,3 +2,4 @@ node_modules/
 .blood/
 dist/
 /host/page.blood
+__pycache__/

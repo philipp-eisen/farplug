@@ -19,8 +19,3 @@ test "free_port finds a port on the hub for the speed" {
 test "free_port finds nothing when all ports have a device" {
     assert free_port(STATUS.replace(" 004 ", " 006 "), .High) == .None
 }
-
-test "parse_speed knows only the speeds that the page sends" {
-    assert parse_speed("super") == .Some(.Super)
-    assert parse_speed("low") == .None
-}

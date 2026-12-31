@@ -35,6 +35,15 @@ const openFake = Effect.gen(function* () {
 /** Lets the promises of the fake device finish. */
 const settle = TestClock.withLive(Effect.sleep("1 millis"));
 
+it.effect("selects the first configuration when the device has none", () =>
+  Effect.gen(function* () {
+    const fake = new FakeDevice();
+    Reflect.deleteProperty(fake, "configuration");
+    yield* open(fake as unknown as USBDevice, silent);
+    expect(fake.calls).toStrictEqual(["open", "configure 1"]);
+  }),
+);
+
 it.effect("gives the data of a cancelled read to the next read", () =>
   Effect.gen(function* () {
     const { fake, start } = yield* openFake;

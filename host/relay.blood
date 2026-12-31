@@ -1,4 +1,4 @@
-/// Copies the USB/IP protocol between the kernel and the web page. The page receives and sends it as
+/// Copies the USB/IP protocol between the driver and the web page. The page receives and sends it as
 /// a stream of bytes, in binary WebSocket messages.
 namespace host
 
@@ -13,7 +13,8 @@ priv const SILENCE_LIMIT_NS: u64 = 60_000_000_000
 priv linear struct Relay {
     name: str
     page: Socket
-    kernel: Socket
+    driver: Socket
+    client: Option<std.sys.IoChild>
     heard_at: u64
     pinged_at: u64
 }
@@ -23,14 +24,14 @@ priv linear struct Relay {
 priv fn run_relay(mut relay: Relay, now: u64) needs { std.sys.Net } {
     let known = relay.page.received.len()
     read_socket(mut relay.page)
-    read_socket(mut relay.kernel)
-    // While the kernel is slow, the relay does not listen, so the page only seems silent.
-    if relay.page.received.len() > known || !has_room(relay.kernel) { relay.heard_at = now }
+    read_socket(mut relay.driver)
+    // While the driver is slow, the relay does not listen, so the page only seems silent.
+    if relay.page.received.len() > known || !has_room(relay.driver) { relay.heard_at = now }
     receive_messages(mut relay)
     write_socket(mut relay.page)
-    if relay.kernel.received.len() > 0 && has_room(relay.page) {
-        http.ws_encode_frame_into(mut relay.page.queued, true, http.WS_OPCODE_BINARY, relay.kernel.received, .None)
-        relay.kernel.received.clear()
+    if relay.driver.received.len() > 0 && has_room(relay.page) {
+        http.ws_encode_frame_into(mut relay.page.queued, true, http.WS_OPCODE_BINARY, relay.driver.received, .None)
+        relay.driver.received.clear()
         write_socket(mut relay.page)
     }
     if now - relay.heard_at > SILENCE_LIMIT_NS { relay.page.ended = true }
@@ -42,8 +43,8 @@ priv fn run_relay(mut relay: Relay, now: u64) needs { std.sys.Net } {
 
 priv fn receive_messages(mut relay: Relay) needs { std.sys.Net } {
     let at: u64 = 0
-    write_socket(mut relay.kernel)
-    while has_room(relay.kernel) {
+    write_socket(mut relay.driver)
+    while has_room(relay.driver) {
         let rest = relay.page.received.view_range(at, relay.page.received.len())
         match http.ws_decode_frame(rest, MAX_MESSAGE_LEN) {
             .Incomplete => break
@@ -51,8 +52,8 @@ priv fn receive_messages(mut relay: Relay) needs { std.sys.Net } {
                 at += consumed
                 match frame.opcode {
                     http.WS_OPCODE_BINARY | http.WS_OPCODE_CONTINUATION => {
-                        relay.kernel.queued.push_bytes(frame.payload)
-                        write_socket(mut relay.kernel)
+                        relay.driver.queued.push_bytes(frame.payload)
+                        write_socket(mut relay.driver)
                     }
                     http.WS_OPCODE_PONG => ()
                     _ => {
@@ -70,11 +71,12 @@ priv fn receive_messages(mut relay: Relay) needs { std.sys.Net } {
     relay.page.received.consume(at)
 }
 
-priv fn is_finished(relay: Relay) -> bool { relay.page.ended || relay.kernel.ended }
+priv fn is_finished(relay: Relay) -> bool { relay.page.ended || relay.driver.ended }
 
-/// The kernel removes the device when its socket closes.
-priv fn close_relay(move relay: Relay) needs { std.sys.Net } {
-    let Relay { page, kernel, .. } = move relay
+/// The driver removes the device when its socket closes or its client ends.
+priv fn close_relay(move relay: Relay) needs { std.sys.Net, std.sys.Process } {
+    let Relay { page, driver, client, .. } = move relay
+    if move client is .Some(client) { client.abort() }
     close_socket(move page)
-    close_socket(move kernel)
+    close_socket(move driver)
 }

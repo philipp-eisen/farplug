@@ -4,4 +4,4 @@ for origin; do :; done
 echo "$origin" > "$E2E_ORIGIN"
 echo "https://test.trycloudflare.com" >&2
 echo "Registered tunnel connection" >&2
-exec sleep infinity
+exec tail -f /dev/null

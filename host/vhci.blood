@@ -10,25 +10,6 @@ priv const FREE: str = "004"
 /// The kernel puts this number in each request. The page serves one device, so it ignores it.
 priv const DEVICE_ID: u64 = 0x10001
 
-/// The numbers that the kernel uses for the speed of a device.
-@derive(Copy, Eq, Show)
-priv enum Speed { Full, High, Super }
-
-priv fn speed_code(speed: Speed) -> u64 {
-    match speed {
-        .Full => 2
-        .High => 3
-        .Super => 5
-    }
-}
-
-priv fn parse_speed(name: str) -> Option<Speed> {
-    if name == "full" { .Some(.Full) }
-    else if name == "high" { .Some(.High) }
-    else if name == "super" { .Some(.Super) }
-    else { .None }
-}
-
 /// Finds a free port in the kernel's `status` table. Its lines start with the type of the port, its
 /// number and its state, for example `hs 0000 004`.
 priv fn free_port(status: str, speed: Speed) -> Option<u64> {
@@ -63,7 +44,7 @@ priv fn prepare_vhci() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fail
 }
 
 /// Connects a device to a free port and returns the socket on which the kernel sends its requests.
-priv fn attach_device(speed: Speed) -> std.os.Fd needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError, NoFreePort } {
+priv fn attach_to_vhci(speed: Speed) -> std.os.Fd needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError, NoFreePort } {
     let status = std.sys.Fs.read_text("$VHCI/status") catch {
         std.Malformed { .. } => fail NoFreePort {},
         e => fail e,
@@ -82,9 +63,6 @@ priv fn attach_device(speed: Speed) -> std.os.Fd needs { std.sys.Fs, std.sys.Net
     ours
 }
 
-@derive(Copy)
-priv struct NoFreePort {}
-
 /// The kernel driver takes only stream sockets, and `std.sys.Net` has no unconnected pair.
 priv fn connect_pair() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
     let listener = listen_locally()?
@@ -94,9 +72,4 @@ priv fn connect_pair() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { s
     errdefer std.sys.Net.close_quiet(move ours)
     let kernels = std.sys.Net.accept(listener)?
     (ours, kernels)
-}
-
-/// Listens on a free port that only this computer can reach.
-priv fn listen_locally() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
-    std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
 }
