@@ -1,21 +1,21 @@
 # Design: a network for USB devices
 
-Status: in work. `client/` has `request` and `lend` between two computers. A Mac can lend, and macOS and Linux can receive. The service, the control plane, the relay and the app do not exist yet.
+Status: in work. `client/` has `request` and `lend` between two computers. macOS and Linux can lend and receive. The service, the control plane, the relay and the app do not exist yet.
 
 People install a client on their computers and sign in. Each computer can share its USB devices with the other computers of its network, and a shared device looks like a local one there. A person who has no client can lend a device one time, through a link. This is today's feature.
 
 ## What people do
 
 ```
-$ usb-tunnel login                      # opens the browser, adds this computer to your network
-$ usb-tunnel share "iPhone"             # your own computers can now use it
-$ usb-tunnel share "iPhone" --network   # all members can use it
-$ usb-tunnel list
+$ farplug login                      # opens the browser, adds this computer to your network
+$ farplug share "iPhone"             # your own computers can now use it
+$ farplug share "iPhone" --network   # all members can use it
+$ farplug list
 COMPUTER   DEVICE            STATE
 studio     iPhone            free
 lab        J-Link            used by sam
-$ usb-tunnel connect "iPhone"           # the device is now local
-$ usb-tunnel request                    # prints a link for one loan, needs no account on the other side
+$ farplug connect "iPhone"           # the device is now local
+$ farplug request                    # prints a link for one loan, needs no account on the other side
 ```
 
 The macOS app does the same from the menu bar. On the web page, a person manages the members and computers of a network and invites people.

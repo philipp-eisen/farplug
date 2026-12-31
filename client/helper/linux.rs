@@ -199,7 +199,7 @@ fn run(client: &Path, mut wanted: Wanted) -> io::Result<()> {
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let Some(client) = arguments.first() else {
-        eprintln!("This program is a part of usb-tunnel. Do not start it.");
+        eprintln!("This program is a part of farplug. Do not start it.");
         return ExitCode::from(2);
     };
     let Some(wanted) = Wanted::parse(arguments.get(1).map(String::as_str)) else {

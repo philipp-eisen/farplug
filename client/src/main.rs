@@ -5,18 +5,18 @@ use std::{
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use iroh::{Endpoint, endpoint::presets};
-use tokio::{
-    signal::unix::{SignalKind, signal},
-    time::timeout,
-};
-use usb_tunnel::{
+use farplug::{
     borrow::{self, borrow},
     helper::Helper,
     lend::{self, lend},
     port::SystemPorts,
     request::{Code, Request, Secret},
     wire,
+};
+use iroh::{Endpoint, endpoint::presets};
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    time::timeout,
 };
 
 /// The relay normally answers in about one second.
@@ -86,7 +86,7 @@ async fn request_device(endpoint: &Endpoint) -> Result<()> {
         .context("The relay on the internet does not answer. Check the connection and try again.")?;
     let secret = Secret::random();
     let code = Code { borrower: endpoint.id(), secret: secret.clone() };
-    println!("The person who has the device runs this command:\n\n  usb-tunnel lend {code}\n");
+    println!("The person who has the device runs this command:\n\n  farplug lend {code}\n");
     let end = borrow(endpoint, Request::new(secret, Instant::now()), ports, |event| match event {
         borrow::Event::LenderConnected => println!("The other computer is connected."),
         borrow::Event::LenderLost => println!("The connection was lost. Waiting for the other computer."),
@@ -109,7 +109,7 @@ async fn lend_device(
         Helper::start_plain(program)?
     } else {
         println!("Administrator rights are necessary to take the device from this computer.");
-        Helper::start(std::env::current_exe()?.with_file_name("usb-tunnel-helper"), device)?
+        Helper::start(std::env::current_exe()?.with_file_name("farplug-helper"), device)?
     };
     lend(endpoint, code.borrower.into(), code.secret, &mut source, |event| match event {
         lend::Event::Connected => println!("The other computer is connected. Press Control-C to stop."),

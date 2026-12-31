@@ -24,7 +24,7 @@ from shared import check_device, find_device, modprobe, wait_for
 from simulated_device import PRODUCT, VENDOR
 
 HERE = pathlib.Path(__file__).parent
-CLIENT = HERE.parent / "client/target/debug/usb-tunnel"
+CLIENT = HERE.parent / "client/target/debug/farplug"
 
 IS_LINUX = sys.platform == "linux"
 
@@ -89,6 +89,9 @@ def use(first_seen: float) -> None:
     """Waits for the device, and checks it."""
     device = wait_for("the device appears", lent_device)
     print(f"MEASURED {time.monotonic() - first_seen:.1f} s until the device appears", flush=True)
+    if not IS_LINUX:
+        # macOS shows the device a moment before programs can use it.
+        time.sleep(0.5)
     check_device(device)
 
 
@@ -101,7 +104,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as directory:
         unplug = pathlib.Path(directory) / "unplug"
         borrower = Client("request")
-        code = borrower.wait_for_line("usb-tunnel lend").split()[-1]
+        code = borrower.wait_for_line("farplug lend").split()[-1]
         started = time.monotonic()
         device = (
             [f"{VENDOR:04x}:{PRODUCT:04x}"]

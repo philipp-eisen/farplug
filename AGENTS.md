@@ -1,4 +1,4 @@
-# USB tunnel
+# Farplug
 
 A web page lends a USB device to another computer, where the device looks like a local one.
 
@@ -20,6 +20,6 @@ The host does not look into the USB/IP data, and it knows nothing about types of
 
 ## Commands
 
-- `bun run build` builds the page and the program `dist/usb-tunnel`. Run it before `check`, because the host includes the built page.
+- `bun run build` builds the page and the program `dist/farplug`. Run it before `check`, because the host includes the built page.
 - `bun run check` runs the formatter, type checks, lint rules and unit tests of both parts.
 - `bun run test:e2e` runs the test for this operating system. Linux needs Docker and KVM. macOS needs `uv`, Chrome and `/Applications/usbip.app`. `bun run test:e2e:client` does the same for the client, after `bun run build:client`. It needs the internet. Add `--public` to use a real Cloudflare link.

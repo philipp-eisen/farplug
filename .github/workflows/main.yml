@@ -17,8 +17,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { runner: ubuntu-24.04, program: usb-tunnel-linux-x86_64 }
-          - { runner: macos-26, program: usb-tunnel-macos-arm64 }
+          - { runner: ubuntu-24.04, program: farplug-linux-x86_64 }
+          - { runner: macos-26, program: farplug-macos-arm64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -30,7 +30,7 @@ jobs:
       - run: bun run check
       - if: runner.os == 'Linux'
         run: sudo chmod 666 /dev/kvm && bun run test:e2e && bun run test:e2e:client
-      - run: mv dist/usb-tunnel dist/${{ matrix.program }}
+      - run: mv dist/farplug dist/${{ matrix.program }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.program }}
@@ -47,9 +47,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: usb-tunnel-*
+          pattern: farplug-*
           merge-multiple: true
-      - run: gh release create "build-$GITHUB_RUN_NUMBER" usb-tunnel-* --target "$GITHUB_SHA" --generate-notes
+      - run: gh release create "build-$GITHUB_RUN_NUMBER" farplug-* --target "$GITHUB_SHA" --generate-notes
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
