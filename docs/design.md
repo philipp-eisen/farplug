@@ -103,7 +103,7 @@ One prototype, two Macs in the same Wi-Fi, iroh 1.7.0, 2026-12-31. The speed is 
 
 So the product needs its own relay. The free ones are also [only for development and hobby use](https://docs.iroh.computer/iroh-services/relays/public.md).
 
-A second prototype is our own relay for Durable Objects, about 90 lines. The iroh client worked with it without changes. All parts ran on one Mac, in Cloudflare's runtime `workerd` 2026-12-17:
+A second prototype is our own relay for Durable Objects, about 70 lines. The iroh client worked with it without changes. All parts ran on one Mac, in Cloudflare's runtime `workerd` 2026-12-17:
 
 | Relay              | Speed           | Limit                                            |
 | ------------------ | --------------- | ------------------------------------------------ |
