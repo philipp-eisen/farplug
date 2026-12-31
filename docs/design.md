@@ -20,6 +20,10 @@ $ usb-tunnel request                    # prints a link for one loan, needs no a
 
 The macOS app does the same from the menu bar. On the web page, a person manages the members and computers of a network and invites people.
 
+## Our own code
+
+We write all parts of the product ourselves. The code of similar projects is only for inspiration, and we do not copy it. Open source libraries such as iroh are dependencies, with a license that allows it.
+
 ## Terms and rules
 
 | Term       | Meaning                                                                                           | Rule                                                                                                                 |
@@ -71,7 +75,9 @@ An iPhone disconnects and returns with another configuration when a Mac starts t
 
 **Control plane.** A web server with a database. It knows users, networks, invitations and the public keys of computers. It tells each computer who the members of its user's networks are. It never sees USB data, device names or shares. TypeScript with Effect, on Cloudflare.
 
-**Relay.** iroh connects two computers directly when it can. If it cannot, encrypted data goes through our `iroh-relay`, which asks the control plane if a computer may use it. A request link contains a relay token that is valid for a short time and a limited amount of data.
+**Relay.** iroh connects two computers directly when it can. If it cannot, encrypted data goes through our relay. We write it ourselves as a Cloudflare Durable Object that speaks the relay protocol of iroh. Each computer has its own object, so there is no central server to make larger. The relay asks the control plane if a computer may use it. A request link contains a relay token that is valid for a short time and a limited amount of data.
+
+**Address service.** To connect directly, a computer must learn its public address over UDP. Durable Objects cannot do this. A small server is enough, because only a few packets go there. [UDP for Workers](https://developers.cloudflare.com/changelog/post/2026-12-16-inbound-udp/) can replace it later, but it is a beta and we would have to run a QUIC server in it.
 
 **Request page.** The page from today, but on our own address. It speaks the same iroh protocol as a computer, through the relay. This removes `cloudflared` and its wait of up to some minutes. Browsers cannot connect directly, so all data of such a loan goes through our relay. The public key of the receiving computer and the secret are in the part of the link after `#`, which browsers do not send to a server.
 
@@ -97,12 +103,22 @@ One prototype, two Macs in the same Wi-Fi, iroh 1.7.0, 2026-12-31. The speed is 
 
 So the product needs its own relay. The free ones are also [only for development and hobby use](https://docs.iroh.computer/iroh-services/relays/public.md).
 
+A second prototype is our own relay for Durable Objects, about 90 lines. The iroh client worked with it without changes. All parts ran on one Mac, in Cloudflare's runtime `workerd` 2026-12-17:
+
+| Relay              | Speed           | Limit                                            |
+| ------------------ | --------------- | ------------------------------------------------ |
+| Ours, in `workerd` | 31 to 39 MB/s   | One processor core, about 25 µs for each message |
+| The one from iroh  | 111 to 174 MB/s | Not examined                                     |
+
+A message has about 1,000 bytes. At [Cloudflare's prices](https://developers.cloudflare.com/durable-objects/platform/pricing/), 1 GB is 1 million messages and costs about $0.01, above the $5 plan for each month. Outgoing data is free.
+
 ## Not proven
 
 - Taking a device with a signed helper. The trial program did it with `sudo`, and without a permission from Apple.
 - A direct connection between two different home or office networks, and its speed.
+- The speed of our relay on Cloudflare's network. Cloudflare names a soft limit of 1,000 requests each second for one object. If each message counts as a request, the relay reaches only about 1 MB/s.
 - iroh in the browser with WebUSB.
-- Apple's permission to make virtual USB devices. `usbip.app` has it, but has no license, so we cannot distribute it. Until we have our own permission, each Mac user who receives devices must install `usbip.app`.
+- Apple's permission to make virtual USB devices, which our own code for this needs. We cannot test that code on a normal Mac before Apple gives the permission. `usbip.app`, a program of another developer, has it. We can use that app to test the other parts, but we do not distribute it.
 
 ## Alternatives
 
@@ -116,7 +132,7 @@ So the product needs its own relay. The free ones are also [only for development
 
 Each step is useful alone.
 
-1. **Test the risks** on two different networks: a direct connection, iroh in the browser, and a signed and notarized helper. Ask Apple for the permission now, because the answer can take long. If Apple refuses, a Mac can lend, but it needs `usbip.app` to receive.
+1. **Test the risks** on two different networks: a direct connection, iroh in the browser, and a signed and notarized helper. Ask Apple for the permission now, because the answer can take long. If Apple refuses, a Mac can lend devices but not receive them. Measure the relay on Cloudflare's network.
 2. **Core, helper and command line for macOS and Linux**, with `request` and `lend` between two installed clients. No accounts. If two computers cannot connect directly, they use a relay with a fixed token and a data limit. It replaces the trial program for iPhones.
 3. **Control plane** with sign-in, networks, invitations and computers, then `share`, `list` and `connect`.
 4. **macOS app**, signed and notarized.
