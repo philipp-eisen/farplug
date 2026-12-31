@@ -114,12 +114,23 @@ A second prototype is our own relay for Durable Objects, about 70 lines. The iro
 
 A message has about 1,000 bytes. At [Cloudflare's prices](https://developers.cloudflare.com/durable-objects/platform/pricing/), 1 GB is 1 million messages and costs about $0.01, above the $5 plan for each month. Outgoing data is free.
 
+The same relay on Cloudflare's network, with both Macs behind one internet connection that measured 4.8 MB/s up and 4.6 MB/s down:
+
+| Test                               | Median round trip | Speed                | Lost messages |
+| ---------------------------------- | ----------------- | -------------------- | ------------- |
+| One connection                     | 68 ms             | 1.8 to 4.4 MB/s      | 0             |
+| Two connections through one object | 69 ms             | 1.6 to 2.9 MB/s each | 0             |
+
+The fastest runs used almost all of the internet connection, so it was the limit. Cloudflare names a soft limit of 1,000 requests each second for one object, but on average more than 1,500 messages each second passed. A round trip to Cloudflare takes about 23 ms there, and a round trip through the relay contains two of them.
+
+The client with an iPhone, directly between the two Macs in the same Wi-Fi: a file of 60 MB went to the iPhone and back at 3.2 MB/s.
+
 ## Not proven
 
 - Taking a device with a signed helper. The trial program did it with `sudo`, and without a permission from Apple.
 - A direct connection between two different home or office networks, and its speed.
-- The speed of our relay on Cloudflare's network. Cloudflare names a soft limit of 1,000 requests each second for one object. If each message counts as a request, the relay reaches only about 1 MB/s.
-- The address service on Cloudflare's network: its price, its limit of connections, and the two hostnames.
+- The highest speed of our relay on Cloudflare's network. The test above was limited by the internet connection.
+- The address service on Cloudflare's network: its price, its limit of connections, and the two hostnames. The test needs a domain on the Pro plan.
 - iroh in the browser with WebUSB.
 - Apple's permission to make virtual USB devices, which our own code for this needs. We cannot test that code on a normal Mac before Apple gives the permission. `usbip.app`, a program of another developer, has it. We can use that app to test the other parts, but we do not distribute it.
 
