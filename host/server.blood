@@ -85,6 +85,7 @@ priv fn serve_visitor(mut server: Server, at: u64) needs { std.sys.Clock, std.sy
         match read_visit(socket.received, server.path) {
             .Unknown => answered = false
             .Page => http.write_bytes_response(mut socket.queued, 200, "text/html; charset=utf-8", PAGE, [], true)
+            .Script => http.write_bytes_response(mut socket.queued, 200, "text/plain; charset=utf-8", SCRIPT, [], true)
             .Refused { status } => http.write_bytes_response(mut socket.queued, status, "text/plain", [], [], true)
             .Attach { device, key } => {
                 match attach(device) {

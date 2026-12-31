@@ -55,6 +55,7 @@ priv fn receive_messages(mut relay: Relay) needs { std.sys.Net } {
                         relay.driver.queued.push_bytes(frame.payload)
                         write_socket(mut relay.driver)
                     }
+                    http.WS_OPCODE_PING => http.ws_encode_frame_into(mut relay.page.queued, true, http.WS_OPCODE_PONG, frame.payload, .None)
                     http.WS_OPCODE_PONG => ()
                     _ => {
                         relay.page.ended = true

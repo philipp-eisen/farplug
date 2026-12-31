@@ -1,9 +1,13 @@
 import { BrowserRuntime, BrowserSocket } from "@effect/platform-browser";
-import { Effect, FiberMap, Result, Schedule, Stream } from "effect";
+import { Effect, FiberMap, Result, Schedule, Stream, String } from "effect";
 
 import { lend } from "./lend.ts";
 import { attempt, speedOf } from "./usb.ts";
 import { deviceCard, element } from "./view.ts";
+
+/** The drivers of macOS hold the devices of Apple, so a program lends them and not the page. */
+const APPLE = 0x05_ac;
+const isMac = String.includes("Macintosh")(navigator.userAgent);
 
 const RETRY_INTERVAL = "1 second";
 
@@ -34,17 +38,35 @@ const devices = Stream.merge(
   Stream.fromEventListener(element("#choose", HTMLButtonElement), "click").pipe(
     Stream.mapEffect(() =>
       // The browser rejects when the person closes the list without a choice.
-      Effect.result(attempt(() => navigator.usb.requestDevice({ filters: [] }))),
+      Effect.result(
+        attempt(() =>
+          navigator.usb.requestDevice({
+            exclusionFilters: isMac ? [{ vendorId: APPLE }] : [],
+            filters: [],
+          }),
+        ),
+      ),
     ),
     Stream.filter(Result.isSuccess),
     Stream.map(({ success }) => success),
   ),
   Stream.fromEventListener<USBConnectionEvent>(navigator.usb, "connect").pipe(
     Stream.map(({ device }) => device),
+    Stream.filter(({ vendorId }) => !isMac || vendorId !== APPLE),
   ),
 );
 
+/** Shows how to lend an iPhone or iPad from a Mac. */
+const showCommand = Effect.sync(() => {
+  const { href } = document.location;
+  element("#command", HTMLElement).append(`curl -fsSL '${href}/lend' | sh -s '${href}'`);
+  document.body.dataset["computer"] = "mac";
+});
+
 const program = Effect.gen(function* () {
+  if (isMac) {
+    yield* showCommand;
+  }
   if (!("usb" in navigator)) {
     document.body.dataset["browser"] = "unsupported";
     return;

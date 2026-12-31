@@ -19,6 +19,11 @@ test "read_visit gives the page only at the secret path" {
     assert visit("/secret/more", "") == .Refused(404)
 }
 
+test "read_visit gives the script only below the secret path" {
+    assert visit("/secret/lend", "") == .Script
+    assert visit("/lend", "") == .Refused(404)
+}
+
 test "read_visit attaches a device" {
     let device = Device { name: "My phone", speed: .High }
     assert visit("/secret?name=My+phone&speed=high", UPGRADE) == .Attach { device, key: "a2V5" }

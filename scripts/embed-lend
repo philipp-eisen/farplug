@@ -1,0 +1,20 @@
+#!/bin/sh
+# Builds the program that lends an iPhone or iPad from a Mac, and writes it into the host as one
+# script. Only macOS can build it.
+set -eu
+script='echo "The other computer cannot send this program. It needs usb-tunnel for macOS."'
+if [ "$(uname)" = Darwin ]; then
+  mkdir -p dist
+  clang -fobjc-arc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -mmacosx-version-min=13 \
+    -arch arm64 -arch x86_64 -framework Foundation -framework IOKit -framework IOUSBHost \
+    lend/lend.m -o dist/lend
+  strip dist/lend
+  codesign --force --sign - dist/lend 2> /dev/null
+  # The last line starts everything, so a part of the script does nothing.
+  script=$(cat lend/lend.sh && printf 'program() {\n  cat <<"END"\n' && base64 -b 120 -i dist/lend && printf 'END\n}\nlend "$@"')
+fi
+{
+  printf '/// The script that lends a device, made by `scripts/embed-lend`.\nnamespace host\n\npriv const SCRIPT: str = r##"'
+  printf '%s\n' "$script"
+  printf '"##\n'
+} > host/script.blood

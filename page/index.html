@@ -62,6 +62,7 @@
         border-radius: 0.6rem;
         background: color-mix(in srgb, currentColor 10%, transparent);
         user-select: all;
+        overflow-wrap: anywhere;
       }
       [data-show],
       [data-only] {
@@ -69,6 +70,7 @@
       }
       body:not([data-browser="unsupported"]) [data-show="supported"],
       body[data-browser="unsupported"] [data-show="unsupported"],
+      body[data-computer="mac"] [data-show="mac"],
       li[data-status="busy"] [data-show="busy"],
       li[data-status="offline"] [data-show="offline"],
       li[data-status="shared"] [data-show="shared"],
@@ -96,6 +98,25 @@
       <h1>Open this link in Chrome</h1>
       <p>This browser cannot use USB devices. Chrome and Edge can, on a computer.</p>
     </main>
+    <section data-show="mac">
+      <h2>iPhone or iPad</h2>
+      <p>
+        macOS does not let a browser use these devices. You can lend them with a small program. This
+        also works without Chrome.
+      </p>
+      <ol>
+        <li>Connect the device to this Mac with a cable, and unlock it.</li>
+        <li>
+          Open Terminal, and run this command:
+          <code id="command"></code>
+        </li>
+        <li>Enter the password of this Mac. Terminal does not show it while you type.</li>
+      </ol>
+      <p>
+        The program runs with administrator rights until you press Control-C or close Terminal. Then
+        it deletes itself. This Mac cannot use the device during this time.
+      </p>
+    </section>
     <template id="device">
       <h2></h2>
       <div data-show="shared">
@@ -113,10 +134,6 @@
           Another program on this computer uses this device. This page tries again until the device
           is free. Quit the programs that show or use the device.
         </p>
-        <div data-only="apple">
-          <p>On a Mac, also open Terminal and run this command:</p>
-          <code>sudo killall usbmuxd; sleep 1; sudo killall usbmuxd</code>
-        </div>
       </div>
     </template>
     <script src="main.ts" type="module"></script>

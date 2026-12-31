@@ -1,5 +1,5 @@
-/// The HTTP requests of the web page. There are two, for the page itself and for the WebSocket of a
-/// device. Both have the same secret path.
+/// The HTTP requests of the other computer. They are for the web page, for the script that lends
+/// devices without the page, and for the WebSocket of a device. All need the secret path.
 namespace host
 
 priv const MAX_TEXT_LEN: u64 = 200
@@ -16,6 +16,7 @@ priv enum Visit {
     /// The request is not complete yet.
     Unknown
     Page
+    Script
     Attach { device: Device, key: str }
     Refused { status: u16 }
 }
@@ -27,6 +28,7 @@ priv fn read_visit(request: [u8], path: str) -> Visit {
         .Refused { status, .. } => return .Refused(status)
         .Whole { req } => req.head
     }
+    if http.path(request, head) == "$path/lend" { return .Script }
     if http.path(request, head) != path { return .Refused(404) }
     if !http.is_upgrade_request(request, head) { return .Page }
     let .Some(device) = read_device(http.query_text(request, head)) else { return .Refused(400) }
