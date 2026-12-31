@@ -1,0 +1,19 @@
+[package]
+name = "usb-tunnel-helper"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "usb-tunnel-helper"
+path = "linux.rs"
+
+[dependencies]
+serde_json = "1"
+signal-hook = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

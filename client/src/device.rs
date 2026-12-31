@@ -9,6 +9,7 @@ const MAX_NAME: usize = 80;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Speed {
+    Low,
     Full,
     High,
     Super,
@@ -19,6 +20,7 @@ impl Speed {
     #[must_use]
     pub fn code(self) -> u32 {
         match self {
+            Self::Low => 1,
             Self::Full => 2,
             Self::High => 3,
             Self::Super => 5,
@@ -32,6 +34,9 @@ pub struct Device {
     pub vendor: u16,
     pub product: u16,
     pub speed: Speed,
+    /// The number of the device on the computer that lends it. USB/IP puts it in each request, and
+    /// Linux refuses requests with another one.
+    pub id: u32,
 }
 
 impl fmt::Display for Device {
@@ -57,7 +62,7 @@ mod tests {
 
     #[test]
     fn a_name_cannot_change_the_terminal() {
-        let json = r#"{"name":"\u001b[2JPhone\n","vendor":1452,"product":4776,"speed":"super"}"#;
+        let json = r#"{"name":"\u001b[2JPhone\n","vendor":1452,"product":4776,"speed":"super","id":1}"#;
         let device: Device = serde_json::from_str(json).unwrap();
         assert_eq!(device.to_string(), "[2JPhone (05ac:12a8)");
     }

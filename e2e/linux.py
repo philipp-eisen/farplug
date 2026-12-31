@@ -13,9 +13,15 @@ import urllib.request
 
 import usb.core
 
-from shared import check_device, load_virtual_ports, modprobe, start_program, wait_for
+from shared import (
+    check_device,
+    find_device,
+    modprobe,
+    start_program,
+    wait_for,
+)
+from simulated_device import PRODUCT, VENDOR
 
-VENDOR, PRODUCT = 0x0525, 0xA4A0
 POLICY = pathlib.Path("/etc/chromium/policies/managed/usb.json")
 DEBUG_PORT = 9222
 NOBODY = 65534
@@ -29,15 +35,6 @@ def page_is_loaded() -> bool | None:
             return True if b"Lend a USB device" in tabs.read() else None
     except OSError:
         return None
-
-
-def find_device(controller: str) -> usb.core.Device | None:
-    """Finds the device that is connected to this USB controller."""
-    for device in usb.core.find(find_all=True, idVendor=VENDOR, idProduct=PRODUCT):
-        bus = pathlib.Path(f"/sys/bus/usb/devices/usb{device.bus}").resolve()
-        if controller in str(bus):
-            return device
-    return None
 
 
 def original_node() -> str | None:
@@ -86,7 +83,7 @@ def lend_and_use() -> None:
 
 def main() -> None:
     """Lends the device twice, because it must also work after a new connection."""
-    load_virtual_ports()
+    modprobe("vhci-hcd")
     modprobe("dummy_hcd")
     program, link = start_program()
     try:

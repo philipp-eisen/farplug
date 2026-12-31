@@ -433,7 +433,9 @@ static NSData *describe(io_service_t service) {
     @"name": property(service, @"kUSBProductString") ?: @"USB device",
     @"vendor": property(service, @"idVendor"),
     @"product": property(service, @"idProduct"),
-    @"speed": speed >= 4 ? @"super" : speed == 3 ? @"high" : @"full",
+    @"speed": speed >= 4 ? @"super" : speed == 3 ? @"high" : speed == 2 ? @"low" : @"full",
+    // This program does not read the number in the requests.
+    @"id": @(0x10001),
   };
   NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:description options:0 error:nil] mutableCopy];
   [line appendBytes:"\n" length:1];

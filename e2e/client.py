@@ -4,7 +4,9 @@
 # ///
 """Lends a simulated USB device from one client to another on the same computer, and uses it.
 
-On Linux this runs in a virtual machine, because it needs a kernel driver and changes the kernel.
+On Linux the kernel simulates the device, and the helper of the client takes it from there. This
+runs in a virtual machine, because it changes the kernel. On macOS another helper simulates
+the device.
 """
 
 import os
@@ -18,23 +20,34 @@ import time
 
 import usb.core
 
-from shared import check_device, load_virtual_ports, wait_for
+from shared import check_device, find_device, modprobe, wait_for
 from simulated_device import PRODUCT, VENDOR
 
 HERE = pathlib.Path(__file__).parent
 CLIENT = HERE.parent / "client/target/debug/usb-tunnel"
 
-if sys.platform == "darwin":
-    import libusb_package
+IS_LINUX = sys.platform == "linux"
 
-    BACKEND = libusb_package.get_libusb1_backend()
-else:
-    BACKEND = None
+if not IS_LINUX:
+    import libusb_package
 
 
 def lent_device() -> usb.core.Device | None:
     """Finds the device that the client made."""
-    return usb.core.find(idVendor=VENDOR, idProduct=PRODUCT, backend=BACKEND)
+    if IS_LINUX:
+        return find_device("vhci_hcd")
+    backend = libusb_package.get_libusb1_backend()
+    return usb.core.find(idVendor=VENDOR, idProduct=PRODUCT, backend=backend)
+
+
+def is_returned() -> bool | None:
+    """Checks that the usual driver of Linux has the original device again."""
+    device = find_device("dummy_hcd")
+    if not device:
+        return None
+    ports = ".".join(map(str, device.port_numbers))
+    driver = pathlib.Path(f"/sys/bus/usb/devices/{device.bus}-{ports}/driver")
+    return True if driver.exists() and driver.resolve().name == "usb" else None
 
 
 def is_other(device: usb.core.Device | None, old: usb.core.Device) -> bool | None:
@@ -81,20 +94,31 @@ def use(first_seen: float) -> None:
 
 def main() -> None:
     """Lends the device, disconnects and connects it, and stops the loan."""
-    if sys.platform == "linux":
-        load_virtual_ports()
+    if IS_LINUX:
+        modprobe("vhci-hcd")
+        modprobe("dummy_hcd")
+        modprobe("g_zero", "loopdefault=1")
     with tempfile.TemporaryDirectory() as directory:
         unplug = pathlib.Path(directory) / "unplug"
         borrower = Client("request")
         code = borrower.wait_for_line("usb-tunnel lend").split()[-1]
         started = time.monotonic()
-        helper = str(HERE / "simulated_helper.py")
-        lender = Client("lend", code, "--helper", helper, UNPLUG=str(unplug))
+        device = (
+            [f"{VENDOR:04x}:{PRODUCT:04x}"]
+            if IS_LINUX
+            else ["--helper", str(HERE / "simulated_helper.py")]
+        )
+        lender = Client("lend", code, *device, UNPLUG=str(unplug))
         try:
             use(started)
             old = lent_device()
-            unplug.touch()
+            if IS_LINUX:
+                modprobe("-r", "g_zero")
+            else:
+                unplug.touch()
             borrower.wait_for_line("disconnected")
+            if IS_LINUX:
+                modprobe("g_zero", "loopdefault=1")
             # Its number is new, also if the old device never seemed to be away.
             wait_for("the old device is gone", lambda: is_other(lent_device(), old))
             use(time.monotonic())
@@ -102,7 +126,14 @@ def main() -> None:
             borrower.wait_for_line("stopped the loan")
             wait_for("the device disappears", lambda: None if lent_device() else True)
             assert borrower.process.wait(10) == 0
+            if IS_LINUX:
+                wait_for("the lender has its device again", is_returned)
             print("PASSED", flush=True)
+        except BaseException:
+            if IS_LINUX:
+                messages = subprocess.run(["dmesg"], capture_output=True, text=True, check=True)
+                print(*messages.stdout.splitlines()[-60:], sep="\n", flush=True)
+            raise
         finally:
             lender.process.kill()
             borrower.process.kill()

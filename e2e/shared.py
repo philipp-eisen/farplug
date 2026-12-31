@@ -13,6 +13,8 @@ from collections.abc import Callable
 import usb.core
 import usb.util
 
+from simulated_device import PRODUCT, VENDOR
+
 HERE = pathlib.Path(__file__).parent
 ORIGIN = pathlib.Path(tempfile.gettempdir()) / "usb-tunnel-origin"
 DEADLINE_SECONDS = 30
@@ -34,10 +36,13 @@ def modprobe(*arguments: str) -> None:
     subprocess.run(["modprobe", *arguments], check=True)
 
 
-def load_virtual_ports() -> None:
-    """Loads the driver for lent devices, and keeps the kernel's own away from the test device."""
-    pathlib.Path("/etc/modprobe.d/usbtest.conf").write_text("blacklist usbtest\n")
-    modprobe("vhci-hcd")
+def find_device(controller: str) -> usb.core.Device | None:
+    """Finds the device that is connected to this USB controller."""
+    for device in usb.core.find(find_all=True, idVendor=VENDOR, idProduct=PRODUCT):
+        bus = pathlib.Path(f"/sys/bus/usb/devices/usb{device.bus}").resolve()
+        if controller in str(bus):
+            return device
+    return None
 
 
 def link_in(line: str) -> str | None:

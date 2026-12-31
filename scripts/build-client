@@ -1,9 +1,11 @@
 #!/bin/sh
-# Builds the client, and on macOS its helper.
+# Builds the client and its helper for this operating system.
 set -eu
 cd "$(dirname "$0")/../client"
-cargo build --locked
 if [ "$(uname)" = Darwin ]; then
+  cargo build --locked
   clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -O2 -mmacosx-version-min=13.0 \
     -framework Foundation -framework IOKit -framework IOUSBHost helper/macos.m -o target/debug/usb-tunnel-helper
+else
+  cargo build --locked --workspace
 fi

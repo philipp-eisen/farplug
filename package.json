@@ -7,7 +7,7 @@
     "build:client": "scripts/build-client",
     "build:page": "bun build page/index.html --compile --target=browser --minify --outdir=dist && scripts/embed-page",
     "check": "bun run check:page && bun run check:host && bun run check:client && bun run check:e2e",
-    "check:client": "cd client && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked",
+    "check:client": "cd client && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets && cargo test --locked --workspace",
     "check:e2e": "ruff format --check e2e && ruff check e2e",
     "check:host": "cd host && blood check && blood lint *.blood && blood test",
     "check:page": "oxfmt --check . && effect-tsgo tsc && effect-tsgo oxlint --type-aware --config .oxlintrc.jsonc page && knip && bun --bun vitest run",
