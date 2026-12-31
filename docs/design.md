@@ -1,0 +1,139 @@
+# Design: a network for USB devices
+
+Status: proposal. Nothing here is built yet, except where the text says so.
+
+People install a client on their computers and sign in. Each computer can share its USB devices with the other computers of its network, and a shared device looks like a local one there. A person who has no client can lend a device one time, through a link. This is today's feature.
+
+## What people do
+
+```
+$ usb-tunnel login                      # opens the browser, adds this computer to your network
+$ usb-tunnel share "iPhone"             # your own computers can now use it
+$ usb-tunnel share "iPhone" --network   # all members can use it
+$ usb-tunnel list
+COMPUTER   DEVICE            STATE
+studio     iPhone            free
+lab        J-Link            used by sam
+$ usb-tunnel connect "iPhone"           # the device is now local
+$ usb-tunnel request                    # prints a link for one loan, needs no account on the other side
+```
+
+The macOS app does the same from the menu bar. On the web page, a person manages the members and computers of a network and invites people.
+
+## Our own code
+
+We write all parts of the product ourselves. The code of similar projects is only for inspiration, and we do not copy it. Open source libraries such as iroh are dependencies, with a license that allows it.
+
+## Terms and rules
+
+| Term       | Meaning                                                                                           | Rule                                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| User       | A person who signed in                                                                            | Can be a member of more than one network                                                                             |
+| Network    | A group of users                                                                                  | Has at least one owner. Only owners invite and remove members                                                        |
+| Computer   | One installed client. Its identity is a public key, and the private key never leaves the computer | Belongs to one user, not to a network                                                                                |
+| Device     | Vendor, product and serial number, as the lending computer sees them                              | Without a serial number, it is a new device after each unplug, and nobody can use it until its owner shares it again |
+| Share      | Who can use one device                                                                            | The lending computer stores it and enforces it. The default is nobody                                                |
+| Loan       | One computer uses one device                                                                      | A device has at most one loan. The lender can end it at any time                                                     |
+| Invitation | A link that makes one user a member                                                               | Works once and expires                                                                                               |
+| Request    | A link for one loan to the computer that made it                                                  | Works once and expires. It gives no access to a network                                                              |
+
+```rust
+enum Audience { Nobody, MyComputers, Network(NetworkId) }
+
+enum DeviceState {
+    Free,
+    Lent(Loan),
+    /// The connection or the cable is gone. The same loan can continue until the time is over.
+    Interrupted { loan: Loan, until: Instant },
+}
+
+struct Loan { id: LoanId, borrower: ComputerId, permission: Permission }
+
+/// Why the borrower can have the device. The lender checks it, also while the loan lasts.
+enum Permission { SameUser, Member(NetworkId), ChosenForRequest }
+
+/// Why the borrower trusts the device. The borrower checks it.
+enum Source { Shared, Request(RequestId) }
+```
+
+An iPhone disconnects and returns with another configuration when a Mac starts to use it. The loan continues if the serial number is the same, but the receiving computer sees an unplugged and a new device. The same happens after a lost connection, because USB/IP cannot continue a transfer.
+
+## Parts
+
+```
+ app or command line ── service ═══ iroh, encrypted ═══ service ── app or command line
+                       │   │                              │   │
+                  helper   └───────── control plane ──────┘   helper
+                                users, networks, computers
+```
+
+**Core.** A Rust library with all rules above and the USB/IP protocol. It gives a snapshot of its state and accepts commands. It has no user interface.
+
+**Service.** The core in a background process with the rights of the user. The app and the command line are small programs that show the snapshot and send commands on a local socket, which only this user can open. So a new native client needs no USB or network code.
+
+**Helper.** A small program with administrator rights and only two functions: take one device and give its USB/IP stream, and make one virtual device from such a stream. It has no network access. On macOS it accepts only programs with our signature.
+
+**Control plane.** A web server with a database. It knows users, networks, invitations and the public keys of computers. It tells each computer who the members of its user's networks are. It never sees USB data, device names or shares. TypeScript with Effect, on Cloudflare.
+
+**Relay.** iroh connects two computers directly when it can. If it cannot, encrypted data goes through our relay. We write it ourselves as a Cloudflare Durable Object that speaks the relay protocol of iroh. Each computer has its own object, so there is no central server to make larger. The relay asks the control plane if a computer may use it. A request link contains a relay token that is valid for a short time and a limited amount of data.
+
+**Address service.** To connect directly, a computer must learn its public address over UDP. Durable Objects cannot do this. A small server is enough, because only a few packets go there. [UDP for Workers](https://developers.cloudflare.com/changelog/post/2026-12-16-inbound-udp/) can replace it later, but it is a beta and we would have to run a QUIC server in it.
+
+**Request page.** The page from today, but on our own address. It speaks the same iroh protocol as a computer, through the relay. This removes `cloudflared` and its wait of up to some minutes. Browsers cannot connect directly, so all data of such a loan goes through our relay. The public key of the receiving computer and the secret are in the part of the link after `#`, which browsers do not send to a server.
+
+## Security
+
+- **The lending computer decides about each loan.** It checks the permission again during the loan. When the permission ends, the loan ends.
+- **A new computer needs the approval of a computer that the user already has.** That computer signs the new key, and all others check the signature. So an attacker who controls the control plane cannot get a device that is shared with "my computers". A user who loses all computers starts again with a new first one, and must share the devices again.
+- **For devices that are shared with a network, people must trust the control plane.** An attacker who controls it can add a member. Signatures of the owners can close this later, as Tailscale does with Tailnet Lock.
+- **A removed member loses access when the lender gets the new list.** Each computer asks every 30 seconds. After one hour without an answer, it accepts only computers of the same user.
+- **People must trust the person who lends them a device.** A USB device can attack the computer that uses it, for example as a hidden keyboard. Nothing connects without a command on the receiving computer, which shows the kind of the device first. This is a warning and not a protection, because a changed client can give false information.
+- **A person who lends through the web page must trust our web server**, because it sends the code of the page. The page is separate from the control plane, so an attack on one does not open the other.
+- **A request secret works once.** The first computer that proves it gets the loan. After that, only the identity of that computer can continue the loan.
+
+## Measurements
+
+One prototype, two Macs in the same Wi-Fi, iroh 1.7.0, 2026-12-31. The speed is that of the Wi-Fi, so these numbers only show that iroh is not the limit.
+
+| Connection                       | Ready after | Median round trip | Speed                             |
+| -------------------------------- | ----------- | ----------------- | --------------------------------- |
+| Direct                           | 1.1 s       | 11 ms             | 12 to 25 MB/s                     |
+| Our own relay, in the same Wi-Fi | 0.3 s       | 12 ms             | 10 to 26 MB/s                     |
+| Free public relay                | 1.2 s       | 53 ms             | Did not finish 6 MB in about 55 s |
+
+So the product needs its own relay. The free ones are also [only for development and hobby use](https://docs.iroh.computer/iroh-services/relays/public.md).
+
+A second prototype is our own relay for Durable Objects, about 90 lines. The iroh client worked with it without changes. All parts ran on one Mac, in Cloudflare's runtime `workerd` 2026-12-17:
+
+| Relay              | Speed           | Limit                                            |
+| ------------------ | --------------- | ------------------------------------------------ |
+| Ours, in `workerd` | 31 to 39 MB/s   | One processor core, about 25 µs for each message |
+| The one from iroh  | 111 to 174 MB/s | Not examined                                     |
+
+A message has about 1,000 bytes. At [Cloudflare's prices](https://developers.cloudflare.com/durable-objects/platform/pricing/), 1 GB is 1 million messages and costs about $0.01, above the $5 plan for each month. Outgoing data is free.
+
+## Not proven
+
+- Taking a device with a signed helper. The trial program did it with `sudo`, and without a permission from Apple.
+- A direct connection between two different home or office networks, and its speed.
+- The speed of our relay on Cloudflare's network. Cloudflare names a soft limit of 1,000 requests each second for one object. If each message counts as a request, the relay reaches only about 1 MB/s.
+- iroh in the browser with WebUSB.
+- Apple's permission to make virtual USB devices, which our own code for this needs. We cannot test that code on a normal Mac before Apple gives the permission. `usbip.app`, a program of another developer, has it. We can use that app to test the other parts, but we do not distribute it.
+
+## Alternatives
+
+- **Tailscale for the connections.** Every person needs a second account, and a computer in another tailnet cannot connect.
+- **All data through our server.** Simpler, but each byte costs money and time, and the server could read it.
+- **The core in Blood.** It is what we have, and a test showed that Swift can call it. But iroh is a Rust library, so Blood needs a Rust layer anyway. Blood also describes its own cryptography as not for production, and its Windows support as experimental. About 1,000 lines move to Rust.
+- **The core inside each app instead of a service.** Devices would disconnect when the app closes, and the command line could not see them.
+- **The whole service with administrator rights.** One program less, but then code that reads data from the internet has full control of the computer.
+
+## Steps
+
+Each step is useful alone.
+
+1. **Test the risks** on two different networks: a direct connection, iroh in the browser, and a signed and notarized helper. Ask Apple for the permission now, because the answer can take long. If Apple refuses, a Mac can lend devices but not receive them. Measure the relay on Cloudflare's network.
+2. **Core, helper and command line for macOS and Linux**, with `request` and `lend` between two installed clients. No accounts. If two computers cannot connect directly, they use a relay with a fixed token and a data limit. It replaces the trial program for iPhones.
+3. **Control plane** with sign-in, networks, invitations and computers, then `share`, `list` and `connect`.
+4. **macOS app**, signed and notarized.
+5. **Request page on our own address**, for people without a client. Then delete `cloudflared` and the Blood host. Until then, the released version continues to work.
