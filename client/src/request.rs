@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use data_encoding::BASE64URL_NOPAD;
+use data_encoding::BASE32_DNSCURVE;
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
@@ -37,7 +37,7 @@ pub struct Code {
 impl fmt::Display for Code {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let bytes = [self.borrower.as_bytes().as_slice(), &self.secret.0].concat();
-        f.write_str(&BASE64URL_NOPAD.encode(&bytes))
+        f.write_str(&BASE32_DNSCURVE.encode(&bytes))
     }
 }
 
@@ -49,7 +49,7 @@ impl FromStr for Code {
     type Err = BadCode;
 
     fn from_str(text: &str) -> Result<Self, BadCode> {
-        let bytes = BASE64URL_NOPAD.decode(text.trim().as_bytes()).map_err(|_| BadCode)?;
+        let bytes = BASE32_DNSCURVE.decode(text.trim().as_bytes()).map_err(|_| BadCode)?;
         let (id, secret) = bytes.split_first_chunk::<ID_LEN>().ok_or(BadCode)?;
         Ok(Self {
             borrower: EndpointId::from_bytes(id).map_err(|_| BadCode)?,
@@ -113,7 +113,10 @@ mod tests {
         let code = Code { borrower: computer(), secret: Secret::random() };
         let text = code.to_string();
         let copy: Code = format!(" {text}\n").parse().unwrap();
-        assert_eq!(text.len(), 64);
+        assert!(
+            text.len() == 77 && text.chars().all(|c| c.is_ascii_alphanumeric()),
+            "easy to select: {text}"
+        );
         assert_eq!((copy.borrower, copy.secret.0), (code.borrower, code.secret.0));
         assert!(text[..60].parse::<Code>().is_err());
     }

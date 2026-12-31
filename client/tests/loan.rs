@@ -120,6 +120,8 @@ async fn the_borrower_can_end_the_loan() {
     let mut borrower = borrower().await;
     let loan = borrower.lend_from(computer(&SecretKey::generate()).await);
     let _device = borrower.check_echo().await;
+    borrower.loan.abort();
+    assert!(borrower.loan.await.unwrap_err().is_cancelled());
     borrower.endpoint.close().await;
     timeout(SOON, loan).await.unwrap().unwrap().unwrap();
 }
@@ -153,4 +155,32 @@ async fn nobody_else_can_use_the_request() {
     let _device = borrower.check_echo().await;
     let late = lend(&stranger, borrower.address.clone(), borrower.secret.clone(), &mut Echo, |_| ()).await;
     assert!(matches!(late, Err(lend::Error::Refused(Refusal::Used))), "{late:?}");
+}
+
+#[tokio::test]
+async fn a_lender_can_try_again_after_it_missed_the_answer() {
+    let mut borrower = borrower().await;
+    let lender = computer(&SecretKey::generate()).await;
+    let connection = lender.connect(borrower.address.clone(), wire::PROTOCOL).await.unwrap();
+    let (mut output, input) = connection.open_bi().await.unwrap();
+    wire::write_message(&mut output, &wire::Offer { secret: borrower.secret.clone() }).await.unwrap();
+    // The borrower accepts, but the lender gives up and drops the connection.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop((connection, output, input));
+    let _loan = borrower.lend_from(lender);
+    borrower.check_echo().await;
+}
+
+#[tokio::test]
+async fn strangers_do_not_delay_the_lender() {
+    let mut borrower = borrower().await;
+    let stranger = computer(&SecretKey::generate()).await;
+    let mut silent = Vec::new();
+    for _ in 0..5 {
+        silent.push(stranger.connect(borrower.address.clone(), wire::PROTOCOL).await.unwrap());
+    }
+    let started = Instant::now();
+    let _loan = borrower.lend_from(computer(&SecretKey::generate()).await);
+    borrower.check_echo().await;
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
 }

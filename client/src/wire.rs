@@ -4,11 +4,12 @@
 //! one connection of the device: a `Device`, and then the USB/IP requests and answers. A phone can
 //! disconnect and return, so one loan can have many of these streams.
 //!
-//! A computer that closes the connection ends the loan. After any other fault, the lender connects
+//! The end of a `Loan` ends the connection with `FINISHED`. After any other end, the lender connects
 //! again.
 
 use std::{io, time::Duration};
 
+use iroh::endpoint::{Connection, ConnectionError};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -19,7 +20,24 @@ pub const PROTOCOL: &[u8] = b"usb-tunnel/1";
 /// How long both computers try to continue a loan after they lost the connection.
 pub const RETURN_WITHIN: Duration = Duration::from_mins(5);
 
+/// A connection that is dropped before the loan started also closes, but with the number 0.
+const FINISHED: u32 = 1;
+
 const MAX_MESSAGE: u32 = 4096;
+
+/// An accepted connection. It tells the other computer that the loan is over when it is dropped.
+pub struct Loan(pub Connection);
+
+impl Drop for Loan {
+    fn drop(&mut self) {
+        self.0.close(FINISHED.into(), &[]);
+    }
+}
+
+#[must_use]
+pub fn is_finished(reason: &ConnectionError) -> bool {
+    matches!(reason, ConnectionError::ApplicationClosed(close) if close.error_code == FINISHED.into())
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct Offer {

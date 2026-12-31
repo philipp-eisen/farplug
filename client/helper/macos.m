@@ -13,6 +13,8 @@
 enum { SUBMIT = 1, UNLINK = 2, SUBMITTED = 3, UNLINKED = 4, HEADER = 48 };
 enum { APPLE = 0x05ac, FIRST_PHONE = 0x1290, LAST_PHONE = 0x12af };
 enum { MAX_TRANSFER = 16 << 20, READ_LENGTH = 65536 };
+// The other computer must not use all memory of this one.
+enum { MAX_WAITING = 1024, MAX_WAITING_BYTES = 256 << 20 };
 // The error numbers of Linux, which USB/IP uses.
 enum { NO_ENDPOINT = -2, STALLED = -32, PROTOCOL = -71, CANCELLED = -104, GONE = -108 };
 
@@ -36,6 +38,8 @@ static int statusOf(IOReturn code) {
 @interface Request : NSObject
 @property uint32_t sequence;
 @property NSUInteger length;
+/// The request that cancels this one, or 0.
+@property uint32_t unlink;
 @end
 @implementation Request
 @end
@@ -59,8 +63,9 @@ static int statusOf(IOReturn code) {
 @property IOUSBHostDevice *device;
 @property NSMutableArray<IOUSBHostInterface *> *interfaces;
 @property NSMutableDictionary<NSNumber *, Endpoint *> *endpoints;
-/// The connection to the client, or -1.
+/// The connection to the client, or -1. The system uses its number again, so `session` counts them.
 @property int socket;
+@property NSUInteger session, controls;
 @property NSMutableData *received;
 @property dispatch_semaphore_t ended;
 @property (atomic) BOOL gone;
@@ -139,7 +144,10 @@ static int statusOf(IOReturn code) {
     Endpoint *endpoint = self.endpoints[key];
     if (endpoint.interfaceNumber != number) continue;
     endpoint.closed = YES;
-    for (Request *request in endpoint.waiting) [self answer:request.sequence status:CANCELLED length:0 data:nil];
+    for (Request *request in endpoint.waiting) {
+      if (request.unlink) [self answerUnlink:request.unlink status:CANCELLED];
+      else [self answer:request.sequence status:CANCELLED length:0 data:nil];
+    }
     [endpoint.waiting removeAllObjects];
     [self.endpoints removeObjectForKey:key];
   }
@@ -237,15 +245,19 @@ static int statusOf(IOReturn code) {
   }
   BOOL isInput = request.bmRequestType & 0x80;
   NSMutableData *data = isInput ? [NSMutableData dataWithLength:request.wLength] : output;
-  int socket = self.socket;
+  NSUInteger session = self.session;
   NSError *error = nil;
+  self.controls++;
   BOOL started = [self.device enqueueDeviceRequest:request data:data.length ? data : nil completionTimeout:5 error:&error completionHandler:^(IOReturn code, NSUInteger count) {
     LOG(@"control %02x %02x %04x %04x: %08x", request.bmRequestType, request.bRequest, request.wValue, request.wIndex, code);
-    if (socket != self.socket) return;
+    self.controls--;
+    if (session != self.session) return;
     NSUInteger length = code ? 0 : count;
     [self answer:sequence status:statusOf(code) length:length data:isInput && length ? [data subdataWithRange:NSMakeRange(0, length)] : nil];
   }];
-  if (!started) [self answer:sequence status:statusOf((IOReturn)error.code) length:0 data:nil];
+  if (started) return;
+  self.controls--;
+  [self answer:sequence status:statusOf((IOReturn)error.code) length:0 data:nil];
 }
 
 - (void)write:(Endpoint *)endpoint request:(Request *)request data:(NSMutableData *)data {
@@ -254,7 +266,9 @@ static int statusOf(IOReturn code) {
   BOOL started = [endpoint.pipe enqueueIORequestWithData:data.length ? data : nil completionTimeout:0 error:&error completionHandler:^(IOReturn code, NSUInteger count) {
     if (![endpoint.waiting containsObject:request]) return;
     [endpoint.waiting removeObject:request];
+    if (request.unlink && code == kIOReturnAborted) return [self answerUnlink:request.unlink status:CANCELLED];
     [self answer:request.sequence status:statusOf(code) length:count data:nil];
+    if (request.unlink) [self answerUnlink:request.unlink status:0];
   }];
   if (started) return;
   [endpoint.waiting removeObject:request];
@@ -274,18 +288,40 @@ static int statusOf(IOReturn code) {
   if (endpoint.reads < endpoint.waiting.count) [self read:endpoint length:length];
 }
 
+- (void)answerUnlink:(uint32_t)sequence status:(int)status {
+  uint32_t header[HEADER / 4] = {htonl(UNLINKED), htonl(sequence), 0, 0, 0, htonl(status)};
+  [self send:[NSData dataWithBytes:header length:HEADER]];
+}
+
+/// macOS can only stop all transfers of an endpoint. Data that a stopped read has already waits for
+/// the next read. A write has no such place, so it goes on while others wait behind it.
 - (void)unlink:(uint32_t)target sequence:(uint32_t)sequence {
-  int status = 0;
   for (Endpoint *endpoint in self.endpoints.allValues) {
     for (Request *request in endpoint.waiting.copy) {
       if (request.sequence != target) continue;
-      [endpoint.waiting removeObject:request];
-      status = CANCELLED;
-      if (!endpoint.waiting.count) [endpoint.pipe abortWithOption:IOUSBHostAbortOptionSynchronous error:nil];
+      BOOL isInput = endpoint.address & 0x80, isLast = YES;
+      if (isInput) {
+        [endpoint.waiting removeObject:request];
+        isLast = endpoint.waiting.count == 0;
+        [self answerUnlink:sequence status:CANCELLED];
+      } else {
+        request.unlink = sequence;
+        for (Request *other in endpoint.waiting) isLast = isLast && other.unlink;
+      }
+      if (isLast) [endpoint.pipe abortWithOption:IOUSBHostAbortOptionSynchronous error:nil];
+      return;
     }
   }
-  uint32_t header[HEADER / 4] = {htonl(UNLINKED), htonl(sequence), 0, 0, 0, htonl(status)};
-  [self send:[NSData dataWithBytes:header length:HEADER]];
+  [self answerUnlink:sequence status:0];
+}
+
+- (BOOL)hasRoomFor:(NSUInteger)length {
+  NSUInteger count = self.controls;
+  for (Endpoint *endpoint in self.endpoints.allValues) {
+    count += endpoint.waiting.count;
+    for (Request *request in endpoint.waiting) length += request.length;
+  }
+  return count < MAX_WAITING && length <= MAX_WAITING_BYTES;
 }
 
 /// Handles all complete requests. It returns false if the other computer breaks the protocol.
@@ -299,6 +335,7 @@ static int statusOf(IOReturn code) {
     uint32_t number = OSReadBigInt32(header, 16), length = OSReadBigInt32(header, 24);
     NSUInteger extra = command == SUBMIT && !isInput ? length : 0;
     if (command == SUBMIT ? length > MAX_TRANSFER || number > 15 : command != UNLINK) return NO;
+    if (command == SUBMIT && ![self hasRoomFor:length]) return NO;
     if (self.received.length - at - HEADER < extra) break;
     NSMutableData *data = [[self.received subdataWithRange:NSMakeRange(at + HEADER, extra)] mutableCopy];
     at += HEADER + extra;
@@ -331,6 +368,7 @@ static int statusOf(IOReturn code) {
   dispatch_group_t reader = dispatch_group_create();
   dispatch_sync(self.queue, ^{
     self.received = [NSMutableData new];
+    self.session++;
     self.socket = socket;
     [self send:description];
   });
@@ -340,8 +378,9 @@ static int statusOf(IOReturn code) {
   shutdown(socket, SHUT_RDWR);
   dispatch_group_wait(reader, DISPATCH_TIME_FOREVER);
   dispatch_sync(self.queue, ^{
-    [self closeInterfaces];
     self.socket = -1;
+    self.session++;
+    [self closeInterfaces];
     self.ended = dispatch_semaphore_create(0);
   });
   close(socket);
@@ -461,6 +500,8 @@ int main(int count, char **arguments) {
         @synchronized (sources) { current = nil; }
         told = NO;
         [loan.device destroy];
+        // Without a serial number, another device of the same type could take its place.
+        if (loan.gone && !serial.length) break;
       }
     }
     [NSProcessInfo.processInfo endActivity:awake];

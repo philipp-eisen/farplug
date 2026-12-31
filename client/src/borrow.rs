@@ -8,7 +8,7 @@ use std::{
 
 use iroh::{
     Endpoint,
-    endpoint::{Connection, ConnectionError, RecvStream, SendStream},
+    endpoint::{Connection, Incoming, RecvStream, SendStream},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -20,10 +20,12 @@ use crate::{
     device::Device,
     relay::relay,
     request::{Refusal, Request, VALID_FOR},
-    wire::{self, Answer, Offer},
+    wire::{self, Answer, Loan, Offer},
 };
 
 const GREET_WITHIN: Duration = Duration::from_secs(5);
+/// Strangers can connect too, and they must not keep the lender out for long.
+const MAX_GREETINGS: usize = 32;
 
 /// Makes virtual USB ports. The tests have one without an operating system.
 pub trait Ports: Clone + Send + Sync + 'static {
@@ -60,26 +62,35 @@ pub async fn borrow(
     tell: impl Fn(Event) + Clone + Send + 'static,
 ) -> End {
     let mut state = State::Waiting(Instant::now() + VALID_FOR, End::Expired);
+    let mut greetings = JoinSet::new();
     loop {
-        let incoming = tokio::select! {
+        tokio::select! {
             end = state.ended() => match (end, state) {
                 (End::Lost, State::Serving(_)) => {
                     tell(Event::LenderLost);
                     state = State::Waiting(Instant::now() + wire::RETURN_WITHIN, End::Lost);
-                    continue;
                 }
                 (end, _) => return end,
             },
-            incoming = endpoint.accept() => match incoming {
-                Some(incoming) => incoming,
+            incoming = endpoint.accept(), if greetings.len() < MAX_GREETINGS => match incoming {
+                Some(incoming) => {
+                    greetings.spawn(timeout(GREET_WITHIN, read_offer(incoming)));
+                }
                 None => return End::Lost,
             },
-        };
-        let Ok(Ok(connection)) = timeout(GREET_WITHIN, incoming).await else { continue };
-        if let Ok(Ok(Ok(()))) = timeout(GREET_WITHIN, greet(&connection, &mut request)).await {
-            tell(Event::LenderConnected);
-            // The lender knows first that a connection is lost, so this can replace one.
-            state = State::Serving(Box::pin(serve(connection, ports.clone(), tell.clone())));
+            Some(greeting) = greetings.join_next() => {
+                let Ok(Ok(Ok((offer, visitor)))) = greeting else { continue };
+                match request.accept(visitor.connection.remote_id(), &offer.secret, Instant::now()) {
+                    Ok(()) => {
+                        tell(Event::LenderConnected);
+                        // The lender knows first that a connection is lost, so this can replace one.
+                        state = State::Serving(Box::pin(serve(visitor, ports.clone(), tell.clone())));
+                    }
+                    Err(refusal) => {
+                        tokio::spawn(timeout(GREET_WITHIN, refuse(visitor, refusal)));
+                    }
+                }
+            }
         }
     }
 }
@@ -101,28 +112,45 @@ impl State {
     }
 }
 
-/// Checks the secret of the lender before anything else.
-async fn greet(connection: &Connection, request: &mut Request) -> io::Result<Result<(), Refusal>> {
-    let (mut output, mut input) = connection.accept_bi().await?;
-    let offer: Offer = wire::read_message(&mut input).await?;
-    let answer: Answer = request.accept(connection.remote_id(), &offer.secret, Instant::now());
-    wire::write_message(&mut output, &answer).await?;
-    let _ = output.finish();
-    if answer.is_err() {
-        // The lender closes the connection after it has the answer.
-        connection.closed().await;
+/// A computer that connected and waits for an answer.
+struct Visitor {
+    connection: Connection,
+    output: SendStream,
+}
+
+impl Visitor {
+    async fn answer(&mut self, answer: Answer) -> io::Result<()> {
+        wire::write_message(&mut self.output, &answer).await?;
+        self.output.finish().map_err(io::Error::other)
     }
-    Ok(answer)
+}
+
+async fn read_offer(incoming: Incoming) -> io::Result<(Offer, Visitor)> {
+    let connection = incoming.await.map_err(io::Error::other)?;
+    let (output, mut input) = connection.accept_bi().await?;
+    Ok((wire::read_message(&mut input).await?, Visitor { connection, output }))
+}
+
+async fn refuse(mut visitor: Visitor, refusal: Refusal) -> io::Result<()> {
+    visitor.answer(Err(refusal)).await?;
+    // The lender closes the connection after it has the answer.
+    visitor.connection.closed().await;
+    Ok(())
 }
 
 async fn serve(
-    connection: Connection,
+    mut visitor: Visitor,
     ports: impl Ports,
     tell: impl Fn(Event) + Clone + Send + 'static,
 ) -> End {
+    let answered = visitor.answer(Ok(())).await;
+    let loan = Loan(visitor.connection);
+    if answered.is_err() {
+        return End::Lost;
+    }
     let mut devices = JoinSet::new();
     let reason = loop {
-        match connection.accept_bi().await {
+        match loan.0.accept_bi().await {
             Ok((output, input)) => {
                 devices.spawn(use_device(output, input, ports.clone(), tell.clone()));
             }
@@ -131,10 +159,7 @@ async fn serve(
     };
     // The streams end with the connection, so each device disconnects now.
     devices.join_all().await;
-    match reason {
-        ConnectionError::ApplicationClosed(_) => End::Returned,
-        _ => End::Lost,
-    }
+    if wire::is_finished(&reason) { End::Returned } else { End::Lost }
 }
 
 async fn use_device(output: SendStream, mut input: RecvStream, ports: impl Ports, tell: impl Fn(Event)) {

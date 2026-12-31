@@ -2,10 +2,7 @@
 
 use std::{io, time::Duration};
 
-use iroh::{
-    Endpoint, EndpointAddr,
-    endpoint::{Connection, ConnectionError},
-};
+use iroh::{Endpoint, EndpointAddr, endpoint::Connection};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     time::{sleep, timeout},
@@ -15,7 +12,7 @@ use crate::{
     device::Device,
     relay::relay,
     request::{Refusal, Secret},
-    wire::{self, Answer, Offer},
+    wire::{self, Answer, Loan, Offer},
 };
 
 const CONNECT_WITHIN: Duration = Duration::from_secs(20);
@@ -55,11 +52,11 @@ pub async fn lend(
     source: &mut impl Source,
     tell: impl Fn(Event),
 ) -> Result<(), Error> {
-    let mut connection = connect(endpoint, borrower.clone(), &secret).await?;
+    let mut loan = connect(endpoint, borrower.clone(), &secret).await?;
     loop {
         tell(Event::Connected);
-        serve(&connection, source, &tell).await?;
-        if matches!(connection.close_reason(), Some(ConnectionError::ApplicationClosed(_))) {
+        serve(&loan.0, source, &tell).await?;
+        if loan.0.close_reason().is_some_and(|reason| wire::is_finished(&reason)) {
             return Ok(());
         }
         tell(Event::ConnectionLost);
@@ -71,11 +68,11 @@ pub async fn lend(
                 }
             }
         };
-        connection = timeout(wire::RETURN_WITHIN, again).await.unwrap_or(Err(Error::NoAnswer))?;
+        loan = timeout(wire::RETURN_WITHIN, again).await.unwrap_or(Err(Error::NoAnswer))?;
     }
 }
 
-async fn connect(endpoint: &Endpoint, borrower: EndpointAddr, secret: &Secret) -> Result<Connection, Error> {
+async fn connect(endpoint: &Endpoint, borrower: EndpointAddr, secret: &Secret) -> Result<Loan, Error> {
     let greet = async {
         let connection = endpoint.connect(borrower, wire::PROTOCOL).await.map_err(io::Error::other)?;
         let (mut output, mut input) = connection.open_bi().await?;
@@ -87,7 +84,7 @@ async fn connect(endpoint: &Endpoint, borrower: EndpointAddr, secret: &Secret) -
         return Err(Error::NoAnswer);
     };
     answer?;
-    Ok(connection)
+    Ok(Loan(connection))
 }
 
 /// Serves until the connection ends.
