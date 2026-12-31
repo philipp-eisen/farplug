@@ -13,18 +13,13 @@ import urllib.request
 
 import usb.core
 
-from shared import check_device, start_program, wait_for
+from shared import check_device, load_virtual_ports, modprobe, start_program, wait_for
 
 VENDOR, PRODUCT = 0x0525, 0xA4A0
 POLICY = pathlib.Path("/etc/chromium/policies/managed/usb.json")
 DEBUG_PORT = 9222
 NOBODY = 65534
 BROWSER_LOG = pathlib.Path("/tmp/chromium.log")
-
-
-def modprobe(*arguments: str) -> None:
-    """Loads or unloads a kernel module."""
-    subprocess.run(["modprobe", *arguments], check=True)
 
 
 def page_is_loaded() -> bool | None:
@@ -54,13 +49,6 @@ def original_node() -> str | None:
 def lent_device() -> usb.core.Device | None:
     """Finds the copy, which the program made."""
     return find_device("vhci_hcd")
-
-
-def prepare_kernel() -> None:
-    """Turns on both sides, and keeps the kernel's own driver away from the test device."""
-    pathlib.Path("/etc/modprobe.d/usbtest.conf").write_text("blacklist usbtest\n")
-    modprobe("vhci-hcd")
-    modprobe("dummy_hcd")
 
 
 def start_browser(link: str) -> subprocess.Popen:
@@ -98,7 +86,8 @@ def lend_and_use() -> None:
 
 def main() -> None:
     """Lends the device twice, because it must also work after a new connection."""
-    prepare_kernel()
+    load_virtual_ports()
+    modprobe("dummy_hcd")
     program, link = start_program()
     try:
         browser = start_browser(link)

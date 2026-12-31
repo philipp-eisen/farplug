@@ -29,6 +29,17 @@ def wait_for[Found](what: str, probe: Callable[[], Found | None]) -> Found:
     raise TimeoutError(what)
 
 
+def modprobe(*arguments: str) -> None:
+    """Loads or unloads a kernel module."""
+    subprocess.run(["modprobe", *arguments], check=True)
+
+
+def load_virtual_ports() -> None:
+    """Loads the driver for lent devices, and keeps the kernel's own away from the test device."""
+    pathlib.Path("/etc/modprobe.d/usbtest.conf").write_text("blacklist usbtest\n")
+    modprobe("vhci-hcd")
+
+
 def link_in(line: str) -> str | None:
     """Shows a line of the program, and gives the link if the line has it."""
     print(line, end="", flush=True)

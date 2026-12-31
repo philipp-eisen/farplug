@@ -1,5 +1,6 @@
 node_modules/
 .blood/
 dist/
+/client/target/
 /host/page.blood
 __pycache__/

@@ -26,9 +26,10 @@ jobs:
       - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
       - run: bun install --frozen-lockfile
       - run: bun run build
+      - run: bun run build:client
       - run: bun run check
       - if: runner.os == 'Linux'
-        run: sudo chmod 666 /dev/kvm && bun run test:e2e
+        run: sudo chmod 666 /dev/kvm && bun run test:e2e && bun run test:e2e:client
       - run: mv dist/usb-tunnel dist/${{ matrix.program }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
