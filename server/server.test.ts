@@ -502,7 +502,7 @@ describe("the client", () => {
   it("knows when its user removed it on the web page", async () => {
     const ada = await signedIn("ada");
     const { run } = await install();
-    await run("login", await codeFor(ada));
+    expect(await run("login", await codeFor(ada))).toContain("account of ada");
     const remove = find(
       /action="(?<found>\/computers\/[^"]*\/remove)"/u,
       (await ada.open("/")).text,

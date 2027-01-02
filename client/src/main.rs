@@ -17,6 +17,7 @@ use farplug::{
 };
 use iroh::{Endpoint, endpoint::presets};
 use reqwest::Url;
+use rustix::system::uname;
 use tokio::{
     signal::unix::{SignalKind, signal},
     time::timeout,
@@ -81,7 +82,9 @@ async fn main() -> Result<()> {
 
 async fn login(server: Url, code: Option<String>, name: Option<String>) -> Result<()> {
     let code = code.map_or_else(|| ask_for_code(&server), Ok)?;
-    let user = log_in(server, &code, &name.unwrap_or_else(computer_name)).await?;
+    let user =
+        log_in(server, &code, &name.unwrap_or_else(|| short_name(&uname().nodename().to_string_lossy())))
+            .await?;
     println!("This computer is now in the account of {user}.");
     Ok(())
 }
@@ -95,11 +98,11 @@ fn ask_for_code(server: &Url) -> io::Result<String> {
     Ok(code)
 }
 
-/// Without the part for the local network, such as `.local`.
-fn computer_name() -> String {
-    let system = rustix::system::uname();
-    let name = system.nodename().to_string_lossy();
-    name.split('.').next().unwrap_or_default().to_owned()
+/// The name of a computer in its network, as the server accepts it: not empty, and up to 60 letters.
+/// The part for the local network, such as `.local`, tells people nothing.
+fn short_name(host: &str) -> String {
+    let name: String = host.split('.').next().unwrap_or_default().chars().take(60).collect();
+    if name.is_empty() { "computer".to_owned() } else { name }
 }
 
 async fn list() -> Result<()> {
@@ -189,4 +192,18 @@ async fn lend_device(
     .await?;
     println!("The other person ended the loan.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_name;
+
+    #[test]
+    fn a_computer_always_has_a_name_that_the_server_accepts() {
+        assert_eq!(short_name("studio"), "studio");
+        assert_eq!(short_name("studio.local"), "studio");
+        assert_eq!(short_name(""), "computer");
+        assert_eq!(short_name(".local"), "computer");
+        assert_eq!(short_name(&"x".repeat(64)), "x".repeat(60));
+    }
 }
