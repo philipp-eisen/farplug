@@ -22,6 +22,6 @@ The host does not look into the USB/IP data, and it knows nothing about types of
 ## Commands
 
 - `bun run build` builds the page, the server and the program `dist/yoinkport`, and `bun run build:client` builds the client. Run both before `check`, because the host includes the built page and the test of the server runs the built server and client.
-- `bun run deploy` puts the server online at https://yoinkport.com. It needs `CLOUDFLARE_API_TOKEN`.
+- `bun run deploy` puts the server online at https://yoinkport.com. It needs `CLOUDFLARE_API_TOKEN`. The setting "Always Use HTTPS" of the domain is on, because the cookies need HTTPS.
 - `bun run check` runs the formatter, type checks, lint rules and unit tests of both parts.
 - `bun run test:e2e` runs the test for this operating system. Linux needs Docker and KVM. macOS needs `uv`, Chrome and `/Applications/usbip.app`. `bun run test:e2e:client` does the same for the client, after `bun run build:client`. It needs the internet. Add `--public` to use a real Cloudflare link.
