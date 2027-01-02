@@ -17,11 +17,11 @@ use tokio::{
 
 pub const SOON: Duration = Duration::from_secs(20);
 
-pub async fn computer(key: &SecretKey) -> Endpoint {
-    Endpoint::builder(presets::Minimal)
+/// Each of the tests uses only one of the protocols.
+pub async fn computer(key: &SecretKey, protocol: &[u8]) -> Endpoint {
+    wire::endpoint(presets::Minimal, protocol)
         .relay_mode(RelayMode::Disabled)
         .secret_key(key.clone())
-        .alpns(vec![wire::PROTOCOL.to_vec(), wire::SHARE_PROTOCOL.to_vec()])
         .bind()
         .await
         .unwrap()

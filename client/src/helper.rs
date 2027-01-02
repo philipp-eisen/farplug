@@ -5,7 +5,10 @@
 //! socket, sends one line of JSON that describes the device, and then answers USB/IP requests.
 
 use std::{
-    env, io,
+    env,
+    fs::Permissions,
+    io,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -31,7 +34,7 @@ pub struct Offers {
 
 impl Offers {
     pub fn open() -> io::Result<Self> {
-        let directory = tempfile::tempdir()?;
+        let directory = tempfile::Builder::new().permissions(Permissions::from_mode(0o700)).tempdir()?;
         let listener = UnixListener::bind(directory.path().join(SOCKET))?;
         Ok(Self { listener, directory })
     }

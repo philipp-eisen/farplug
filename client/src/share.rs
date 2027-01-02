@@ -6,7 +6,7 @@ use std::{
     io,
     pin::pin,
     sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
+    time::{Duration, SystemTime},
 };
 
 use iroh::EndpointId;
@@ -21,7 +21,7 @@ use crate::{
     account::{Directory, TeamId},
     device::{Device, Name},
     lend::{Source, serve},
-    wire::{Ask, Listing, Loan, State, Visitor},
+    wire::{Ask, GREET_WITHIN, Listing, Loan, State, Visitor},
 };
 
 /// Without an answer from the server for this time, members of a team lose their access.
@@ -64,7 +64,8 @@ pub enum Event {
 /// The last answer of the server.
 pub struct Known {
     pub directory: Directory,
-    pub since: Instant,
+    /// An `Instant` would stop while the computer sleeps.
+    pub since: SystemTime,
 }
 
 impl Known {
@@ -72,14 +73,15 @@ impl Known {
         Some(self.directory.computer(computer)?.name.clone().into())
     }
 
-    fn allows(&self, audience: &Audience, computer: EndpointId, now: Instant) -> bool {
+    fn allows(&self, audience: &Audience, computer: EndpointId) -> bool {
         let Some(computer) = self.directory.computer(computer) else { return false };
         computer.user_id == self.directory.user_id
             || match audience {
                 Audience::MyComputers => false,
                 Audience::Team(team) => {
                     self.directory.is_member(&computer.user_id, team)
-                        && now.duration_since(self.since) < TRUST_TEAMS_FOR
+                        // A clock that went back says nothing about the age.
+                        && self.since.elapsed().is_ok_and(|age| age < TRUST_TEAMS_FOR)
                 }
             }
     }
@@ -130,9 +132,9 @@ impl Shares {
     }
 
     fn list(&self, computer: EndpointId) -> Vec<Listing> {
-        let (known, now) = (self.known.borrow(), Instant::now());
+        let known = self.known.borrow();
         let items = self.items();
-        let visible = items.iter().filter(|(_, item)| known.allows(&item.audience, computer, now));
+        let visible = items.iter().filter(|(_, item)| known.allows(&item.audience, computer));
         visible
             .filter_map(|(id, item)| {
                 let state = item.borrower.clone().map_or(State::Free, State::UsedBy);
@@ -145,7 +147,7 @@ impl Shares {
         let known = self.known.borrow();
         let items = self.items();
         let item = items.get(&id)?;
-        known.allows(&item.audience, computer, Instant::now()).then(|| item.visitors.clone())
+        known.allows(&item.audience, computer).then(|| item.visitors.clone())
     }
 
     /// Shares the devices of the source until the source ends. Drop the future to stop sharing.
@@ -202,10 +204,15 @@ impl Entry<'_> {
         tell: &impl Fn(Event),
     ) -> io::Result<Option<Visitor>> {
         let borrower = visitor.connection.remote_id();
-        let Some(name) = self.shares.known.borrow().name(borrower) else { return Ok(None) };
-        let answered = visitor.answer(&Ok::<(), Refusal>(())).await;
+        let Some(name) = self.name_of_allowed(borrower) else {
+            // The permission ended while the visitor waited.
+            tokio::spawn(visitor.dismiss(Err::<(), _>(Refusal::NotShared)));
+            return Ok(None);
+        };
+        // A visitor that does not read its answer must not stop the others.
+        let answered = timeout(GREET_WITHIN, visitor.answer(&Ok::<(), Refusal>(()))).await;
         let loan = Loan(visitor.connection);
-        if answered.is_err() {
+        if !matches!(answered, Ok(Ok(()))) {
             return Ok(None);
         }
         self.change(|item| item.borrower = Some(name.clone()));
@@ -220,10 +227,15 @@ impl Entry<'_> {
         result
     }
 
+    fn name_of_allowed(&self, computer: EndpointId) -> Option<Name> {
+        let known = self.shares.known.borrow();
+        known.name(computer).filter(|_| known.allows(&self.audience, computer))
+    }
+
     /// Waits until this computer has no permission.
     async fn forbidden(&self, computer: EndpointId) {
         let mut known = self.shares.known.clone();
-        while known.borrow_and_update().allows(&self.audience, computer, Instant::now()) {
+        while known.borrow_and_update().allows(&self.audience, computer) {
             // The permission can also end because there is no news.
             if let Ok(Err(_)) = timeout(CHECK_EVERY, known.changed()).await {
                 return;

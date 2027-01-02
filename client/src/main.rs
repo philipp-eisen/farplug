@@ -72,7 +72,8 @@ enum Command {
     Connect {
         /// The name of the device, or its type as VENDOR:PRODUCT
         device: String,
-        /// The name of the computer that shares it
+        /// The computer that shares it, or USER/COMPUTER if it is not yours. Without it, one of your
+        /// own computers
         #[arg(long)]
         from: Option<String>,
     },
@@ -103,7 +104,7 @@ async fn main() -> Result<()> {
         Command::Computers => show_computers().await,
         Command::Service => {
             let started = || println!("The service runs. Press Control-C to stop it.");
-            until_stopped(async { Ok(Box::pin(service::run(started)).await?) }).await
+            Ok(Box::pin(service::run(started, stopped())).await?)
         }
         Command::Devices => show_devices().await,
         Command::Share { device, team, helper } => {
@@ -158,8 +159,8 @@ async fn show_devices() -> Result<()> {
     let mut replies = service::send(&service::Command::Devices).await?;
     let mut rows = Vec::new();
     while let Some(reply) = service::next_reply(&mut replies).await? {
-        let Reply::Computer(Neighbor { name, user, devices }) = reply else { continue };
-        let row = |device: String, state: String| [name.clone(), user.clone(), device, state];
+        let Reply::Computer(Neighbor { name, user, devices, .. }) = reply else { continue };
+        let row = |device: String, state: String| [name.to_string(), user.to_string(), device, state];
         match devices {
             None => rows.push(row("-".to_owned(), "no answer".to_owned())),
             Some(devices) if devices.is_empty() => {
@@ -196,12 +197,12 @@ fn helper_program(device: Option<String>, other: Option<PathBuf>) -> Program {
 async fn share_device(team: Option<String>, program: Program) -> Result<()> {
     let mut replies = service::send(&service::Command::Share { team }).await?;
     let Some(Reply::Offers(offers)) = service::next_reply(&mut replies).await? else {
-        bail!("The service stopped.");
+        return Err(service::Error::Stopped.into());
     };
     let mut helper = program.start(&offers)?;
     loop {
         let reply = tokio::select! {
-            reply = service::next_reply(&mut replies) => reply?.context("The service stopped.")?,
+            reply = service::next_reply(&mut replies) => reply?.ok_or(service::Error::Stopped)?,
             _ = helper.wait() => bail!("The program that takes the device has stopped."),
         };
         let Reply::Shared(event) = reply else { continue };
@@ -238,8 +239,7 @@ fn show_borrowed(event: borrow::Event) {
 
 /// Does the work with a connection to the relay, until it is done or somebody stops the program.
 async fn with_endpoint(work: impl AsyncFnOnce(&Endpoint) -> Result<()>) -> Result<()> {
-    let endpoint = Endpoint::builder(presets::N0)
-        .alpns(vec![wire::PROTOCOL.to_vec()])
+    let endpoint = wire::endpoint(presets::N0, wire::PROTOCOL)
         .bind()
         .await
         .context("There is no network connection.")?;
@@ -253,11 +253,11 @@ async fn with_endpoint(work: impl AsyncFnOnce(&Endpoint) -> Result<()>) -> Resul
 async fn until_stopped(work: impl Future<Output = Result<()>>) -> Result<()> {
     tokio::select! {
         result = work => result,
-        result = stopped() => result,
+        result = stopped() => Ok(result?),
     }
 }
 
-async fn stopped() -> Result<()> {
+async fn stopped() -> io::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut hang_up = signal(SignalKind::hangup())?;
     tokio::select! {

@@ -12,7 +12,12 @@
 
 use std::{io, time::Duration};
 
-use iroh::endpoint::{Connection, ConnectionError, Incoming, SendStream};
+use iroh::{
+    Endpoint,
+    endpoint::{
+        Builder, Connection, ConnectionError, Incoming, QuicTransportConfig, SendStream, presets::Preset,
+    },
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -118,6 +123,19 @@ impl Visitor {
         // A visitor that does not listen gets no answer.
         let _ = timeout(GREET_WITHIN, say).await;
     }
+}
+
+/// Each loan needs the stream of the greeting and one for each device. The memory for more of them
+/// would only help an attacker.
+const MAX_STREAMS: u8 = 16;
+
+/// Starts to make an endpoint for one of the two protocols.
+pub fn endpoint(preset: impl Preset, protocol: &[u8]) -> Builder {
+    let limits = QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(MAX_STREAMS.into())
+        .max_concurrent_uni_streams(0_u8.into())
+        .build();
+    Endpoint::builder(preset).alpns(vec![protocol.to_vec()]).transport_config(limits)
 }
 
 /// Tries one time to reach the other computer.

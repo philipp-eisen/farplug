@@ -16,7 +16,8 @@ $ farplug devices
 COMPUTER   USER   DEVICE               STATE
 studio     anna   iPhone (05ac:12a8)   free
 lab        sam    J-Link (1366:0105)   used by laptop
-$ farplug connect iPhone             # the device is now local
+$ farplug connect iPhone             # a device of your own computer is now local
+$ farplug connect J-Link --from sam/lab
 $ farplug request                    # prints a link for one loan, needs no account on the other side
 ```
 
@@ -83,9 +84,14 @@ iroh expects the relay and the address service under one hostname, but Cloudflar
 - **A new computer needs the approval of a computer that the user already has.** That computer signs the new key, and all others check the signature. So an attacker who controls the control plane cannot get a device that is shared with "my computers". A user who loses all computers starts again with a new first one, and must share the devices again.
 - **For devices that are shared with a team, people must trust the control plane.** An attacker who controls it can add a member. Signatures of the owners can close this later, as Tailscale does with Tailnet Lock.
 - **A removed member loses access when the lender gets the new list.** Each computer asks every 30 seconds. After one hour without an answer, it accepts only computers of the same user.
-- **People must trust the person who lends them a device.** A USB device can attack the computer that uses it, for example as a hidden keyboard. Nothing connects without a command on the receiving computer, which shows the kind of the device first. This is a warning and not a protection, because a changed client can give false information.
+- **People must trust the person who lends them a device.** A USB device can attack the computer that uses it, for example as a hidden keyboard. Nothing connects without a command on the receiving computer. This command must name the other person, because anybody can give a device the name of yours. This is a warning and not a protection, because a changed client can give false information.
 - **A person who lends through the web page must trust our web server**, because it sends the code of the page. The page is separate from the control plane, so an attack on one does not open the other.
 - **A request secret works once.** The first computer that proves it gets the loan. After that, only the identity of that computer can continue the loan.
+
+Known gaps of the client:
+
+- A computer that knows the public key of a lender can open connections again and again, and so keep others from asking for a device.
+- If the service crashes while the helper waits for a device, the helper stays and uses the next one for a moment.
 
 ## Measurements
 

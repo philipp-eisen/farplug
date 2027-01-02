@@ -227,7 +227,7 @@ def lend_with_code() -> None:
 
 
 def share_with_own_computer() -> None:
-    """Shares the device. The other computer uses it two times."""
+    """Shares the device. The other computer uses it three times."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
@@ -235,8 +235,9 @@ def share_with_own_computer() -> None:
         for home in ("studio", "laptop"):
             login = started.start("login", "ABCD", "--name", home, "--server", address, home=home)
             login.wait_for_line("account of anna")
-        for home in ("studio", "laptop"):
-            started.start("service", home=home).wait_for_line("The service runs")
+        services = {home: started.start("service", home=home) for home in ("studio", "laptop")}
+        for service in services.values():
+            service.wait_for_line("The service runs")
         share = started.start("share", *DEVICE, home="studio")
         share.wait_for_line("shared")
 
@@ -265,6 +266,19 @@ def share_with_own_computer() -> None:
         assert borrower.process.wait(10) == 0
         if IS_LINUX:
             wait_for("the studio has its device again", is_returned)
+
+        share = started.start("share", *DEVICE, home="studio")
+        share.wait_for_line("shared")
+        borrower = started.start("connect", TYPE, home="laptop")
+        use(time.monotonic())
+        # The laptop learns immediately that the loan is over, and does not try to continue it.
+        services["studio"].process.terminate()
+        borrower.wait_for_line("ended the loan")
+        wait_for_return()
+        assert borrower.process.wait(10) == 0
+        assert share.process.wait(10) == 1
+        services["laptop"].process.terminate()
+        assert services["laptop"].process.wait(10) == 0
 
 
 def main() -> None:

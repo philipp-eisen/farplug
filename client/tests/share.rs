@@ -5,10 +5,10 @@ mod common;
 use std::{
     io,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, SystemTime},
 };
 
-use common::{Echo, SOON, TestPorts, check_echo, computer, phone};
+use common::{Echo, SOON, TestPorts, check_echo, phone};
 use farplug::{
     account::{Computer, Directory, Membership, Team, TeamId, User, UserId},
     borrow,
@@ -16,15 +16,22 @@ use farplug::{
     device::Device,
     lend::Source,
     share::{Audience, Event, Known, Refusal, Shares},
-    wire::{Ask, State, Visitor},
+    wire::{self, Ask, State, Visitor},
 };
-use iroh::{Endpoint, EndpointAddr, SecretKey};
+use iroh::{
+    Endpoint, EndpointAddr, RelayMode, SecretKey,
+    endpoint::{QuicTransportConfig, presets},
+};
 use tokio::{
     io::{AsyncReadExt, DuplexStream, duplex},
     sync::{mpsc, watch},
     task::JoinHandle,
     time::timeout,
 };
+
+async fn computer(key: &SecretKey) -> Endpoint {
+    common::computer(key, wire::SHARE_PROTOCOL).await
+}
 
 const ANNA: &str = "anna";
 const SAM: &str = "sam";
@@ -52,7 +59,7 @@ fn known(computers: &[(&Endpoint, &str)], lab_members: &[&str]) -> Known {
         user_id: user(ANNA),
         users: [ANNA, SAM].map(|id| User { id: user(id), name: id.to_owned() }).into(),
     };
-    Known { directory, since: Instant::now() }
+    Known { directory, since: SystemTime::now() }
 }
 
 /// Anna's computer, which shares a device.
@@ -194,7 +201,7 @@ async fn old_news_gives_no_access_to_a_team() {
     let own = computer(&SecretKey::generate()).await;
     let member = computer(&SecretKey::generate()).await;
     let mut news = known(&[(&own, ANNA), (&member, SAM)], &[ANNA, SAM]);
-    news.since = Instant::now().checked_sub(Duration::from_hours(1)).unwrap();
+    news.since = SystemTime::now() - Duration::from_hours(1);
     let mut lender = lender(lab(), Echo, news).await;
     lender.event().await;
     assert_eq!(devices(&own, &lender.address).await.unwrap().len(), 1);
@@ -224,6 +231,29 @@ async fn nobody_can_use_a_device_that_is_no_longer_shared() {
     lender.share.abort();
     timeout(SOON, borrower.loan).await.unwrap().unwrap().unwrap();
     assert_eq!(devices(&laptop, &lender.address).await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn a_computer_that_does_not_read_cannot_block_the_device() {
+    let key = SecretKey::generate();
+    let deaf = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .secret_key(key)
+        .transport_config(QuicTransportConfig::builder().stream_receive_window(0_u8.into()).build())
+        .bind()
+        .await
+        .unwrap();
+    let laptop = computer(&SecretKey::generate()).await;
+    let news = known(&[(&laptop, ANNA), (&deaf, SAM)], &[ANNA, SAM]);
+    let mut lender = lender(lab(), Echo, news).await;
+    lender.event().await;
+    let id = devices(&laptop, &lender.address).await.unwrap().remove(0).id;
+    let connection = deaf.connect(lender.address.clone(), wire::SHARE_PROTOCOL).await.unwrap();
+    let (mut output, _input) = connection.open_bi().await.unwrap();
+    wire::write_message(&mut output, &Ask::Use(id)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut borrower = borrow_from(&lender, &laptop).await;
+    check_echo(&mut borrower.devices).await;
 }
 
 /// Gives the streams that the test makes.

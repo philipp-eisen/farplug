@@ -4,7 +4,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{Echo, SOON, TestPorts, check_echo, computer};
+use common::{Echo, SOON, TestPorts, check_echo};
 use farplug::{
     borrow::{self, End, borrow},
     lend::{self, lend},
@@ -17,6 +17,10 @@ use tokio::{
     sync::mpsc,
     time::timeout,
 };
+
+async fn computer(key: &SecretKey) -> Endpoint {
+    common::computer(key, wire::PROTOCOL).await
+}
 
 struct Borrower {
     endpoint: Endpoint,
