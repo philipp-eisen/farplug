@@ -38,6 +38,8 @@
     "eslint/func-names": "off", // Effect.gen(function* () {})
     "eslint/new-cap": "off", // Schema.TaggedError<Self>()
     "eslint/no-underscore-dangle": "off", // _tag
+    "promise/prefer-await-to-callbacks": "off", // Effect.tapError((error) => ...)
+    "unicorn/no-array-method-this-argument": "off", // Effect.map(effect, ...)
     "unicorn/throw-new-error": "off", // Schema.TaggedError<Self>()
     "effecttsgo/unstable-api-usage": "off", // effect/socket has no stable replacement yet
     "effecttsgo/api-stability-leak": "off", // the same
@@ -45,8 +47,10 @@
 
     // These forbid the short, clear form.
     "effecttsgo/prefer-effect-array": "off",
+    "effecttsgo/prefer-effect-string": "off",
     "eslint/id-length": "off", // type parameters
     "eslint/no-ternary": "off",
+    "eslint/no-redeclare": "off", // a schema and its type have one name, and TypeScript finds real ones
     "eslint/no-undefined": "off",
     "oxc/no-optional-chaining": "off",
     "oxc/no-rest-spread-properties": "off",
@@ -74,6 +78,42 @@
       "rules": { "eslint/no-restricted-globals": "off" },
     },
     {
+      "files": ["server/worker.ts"],
+      "rules": {
+        // Cloudflare calls the default export.
+        "import/no-anonymous-default-export": "off",
+        "import/no-default-export": "off",
+        "typescript/no-unsafe-class-instance-assignment": "off", // the type of `env.DB`
+      },
+    },
+    {
+      // It adds to the types of Cloudflare, which only a script can do.
+      "files": ["server/environment.d.ts"],
+      "rules": { "import/unambiguous": "off" },
+    },
+    {
+      // This test is a browser and a computer that talk to the real Worker with promises.
+      "files": ["server/server.test.ts"],
+      "env": { "node": true },
+      "rules": {
+        "effecttsgo/async-function": "off",
+        "effecttsgo/global-fetch": "off",
+        "effecttsgo/global-json": "off",
+        "effecttsgo/node-builtin-import": "off",
+        "effecttsgo/prefer-effect-record": "off",
+        "eslint/max-classes-per-file": "off",
+        "eslint/max-lines": "off",
+        "eslint/max-lines-per-function": "off",
+        "eslint/max-statements": "off",
+        "eslint/no-await-in-loop": "off", // one action after the other
+        "import/no-nodejs-modules": "off",
+        "oxc/no-async-await": "off",
+        "typescript/explicit-function-return-type": "off",
+        "typescript/no-unsafe-type-assertion": "off",
+        "unicorn/no-await-expression-member": "off", // expect((await ...).status)
+      },
+    },
+    {
       "files": ["page/*.test.ts", "page/test-support.ts"],
       "rules": {
         // The fake device has the same API as WebUSB, which returns promises and class instances.
@@ -86,7 +126,6 @@
 
         "eslint/no-restricted-imports": "off", // the fake device
 
-        "effecttsgo/prefer-effect-string": "off",
         "effecttsgo/yield-in-call-argument": "off", // expect(yield* ...)
         "typescript/explicit-function-return-type": "off",
         "unicorn/numeric-separators-style": "off", // the numbers are bytes of a message

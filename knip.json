@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["page/main.ts"],
-  "project": ["page/**/*.ts"],
-  "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
+  "entry": ["page/main.ts", "server/worker.ts"],
+  "project": ["page/**/*.ts", "server/**/*.ts"],
+  "ignoreDependencies": ["oxlint", "oxlint-tsgolint", "@cloudflare/workers-types"],
   "ignoreBinaries": ["blood", "ruff"]
 }

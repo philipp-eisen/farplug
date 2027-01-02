@@ -1,0 +1,476 @@
+import { readFile } from "node:fs/promises";
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "@effect/vitest";
+import type { Effect } from "effect";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+
+import type { readDirectory } from "./computers.ts";
+
+type Directory = Effect.Success<ReturnType<typeof readDirectory>>;
+
+/** The accounts of a GitHub that answers each code with the account that has this login. */
+const ACCOUNTS: Readonly<Record<string, number>> = { ada: 1, bob: 2, eve: 3 };
+
+const github = async (request: { url: string; headers: Headers; text: () => Promise<string> }) => {
+  const url = new URL(request.url);
+  if (url.href === "https://github.com/login/oauth/access_token") {
+    const form = new URLSearchParams(await request.text());
+    const login = form.get("code") ?? "";
+    const isOurs = form.get("client_secret") === "hidden" && form.get("code_verifier") !== null;
+    return Response.json(
+      isOurs && login in ACCOUNTS ? { access_token: login } : { error: "bad_verification_code" },
+    );
+  }
+  if (url.href === "https://api.github.com/user" && request.headers.has("user-agent")) {
+    const login = request.headers.get("authorization")?.replace("Bearer ", "") ?? "";
+    return Response.json({ id: ACCOUNTS[login], login });
+  }
+  return new Response("unexpected request", { status: 500 });
+};
+
+const server = new Miniflare(
+  convertV4MiniflareOptions({
+    bindings: { GITHUB_CLIENT_ID: "farplug", GITHUB_CLIENT_SECRET: "hidden" },
+    compatibilityDate: "2026-12-16",
+    d1Databases: ["DB"],
+    modules: true,
+    outboundService: github as never,
+    scriptPath: "dist/server/worker.js",
+  }),
+);
+
+const { origin } = await server.ready;
+
+const sql = async (statement: string) => {
+  const database = await server.getD1Database("DB");
+  return database.prepare(statement).run();
+};
+
+beforeAll(async () => {
+  const tables = await readFile("server/migrations/0001_start.sql", "utf8");
+  for (const statement of tables.replaceAll(/^--.*$/gmu, "").split(";")) {
+    if (statement.trim() !== "") {
+      await sql(statement);
+    }
+  }
+});
+
+afterAll(() => server.dispose());
+
+beforeEach(async () => {
+  await sql("DELETE FROM teams");
+  await sql("DELETE FROM users");
+});
+
+const request = (path: string, init: RequestInit = {}) =>
+  fetch(new URL(path, origin), { ...init, redirect: "manual" });
+
+/** A browser with cookies. It follows a redirect after a form. */
+class Browser {
+  readonly #cookies = new Map<string, string>();
+
+  async open(
+    path: string,
+    init: { body?: URLSearchParams; headers?: Record<string, string>; method?: string } = {},
+  ) {
+    const cookie = [...this.#cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+    const response = await request(path, { ...init, headers: { cookie, ...init.headers } });
+    for (const line of response.headers.getSetCookie()) {
+      const [pair = ""] = line.split(";");
+      const [name = "", value = ""] = pair.split("=");
+      this.#cookies.delete(name);
+      if (value !== "") {
+        this.#cookies.set(name, value);
+      }
+    }
+    return {
+      location: response.headers.get("location"),
+      status: response.status,
+      text: await response.text(),
+    };
+  }
+
+  async send(path: string, form: Record<string, string> = {}, sender = origin) {
+    const answer = await this.open(path, {
+      body: new URLSearchParams(form),
+      headers: { origin: sender },
+      method: "POST",
+    });
+    return answer.status === 303 ? this.open(answer.location ?? "") : answer;
+  }
+
+  async signIn(login: string, next = "/") {
+    const start = await this.open(`/sign-in?${new URLSearchParams({ next }).toString()}`);
+    const { state } = Object.fromEntries(new URL(start.location ?? "").searchParams);
+    return this.open(`/sign-in/callback?code=${login}&state=${state}`);
+  }
+}
+
+const signedIn = async (login: string) => {
+  const browser = new Browser();
+  await browser.signIn(login);
+  return browser;
+};
+
+const find = (pattern: RegExp, text: string): string => {
+  const found = pattern.exec(text)?.groups?.["found"];
+  if (found === undefined) {
+    throw new Error(`no ${pattern.source} in ${text}`);
+  }
+  return found;
+};
+
+const createTeam = async (owner: Browser, name = "Lab") => {
+  const { location } = await owner.open("/teams", {
+    body: new URLSearchParams({ name }),
+    method: "POST",
+  });
+  return location ?? "";
+};
+
+const invite = async (owner: Browser, team: string) =>
+  find(
+    /<code>http:\/\/[^/]*(?<found>.*?)<\/code>/u,
+    (await owner.send(`${team}/invitations`)).text,
+  );
+
+const memberPath = async (viewer: Browser, team: string, name: string) => {
+  const { text } = await viewer.open(team);
+  const item = text.split("<li>").find((part) => part.includes(`<span>${name}</span>`)) ?? "";
+  return find(/action="(?<found>[^"]*\/members\/[^"/]*)\//u, item);
+};
+
+const teamOf = async (owner: Browser, ...others: ReadonlyArray<Browser>) => {
+  const team = await createTeam(owner);
+  for (const other of others) {
+    await other.send(await invite(owner, team));
+  }
+  return team;
+};
+
+class Computer {
+  readonly #keys = crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  token = "";
+
+  async key() {
+    const { publicKey } = (await this.#keys) as CryptoKeyPair;
+    return new Uint8Array((await crypto.subtle.exportKey("raw", publicKey)) as ArrayBuffer).toHex();
+  }
+
+  async sign(text: string) {
+    const { privateKey } = (await this.#keys) as CryptoKeyPair;
+    const signature = await crypto.subtle.sign(
+      "Ed25519",
+      privateKey,
+      new TextEncoder().encode(text),
+    );
+    return new Uint8Array(signature).toHex();
+  }
+
+  async logIn(shown: string, name: string, signer: Computer = this) {
+    const code = shown.replaceAll("-", "");
+    const response = await request("/api/login", {
+      body: JSON.stringify({
+        code: shown,
+        key: await this.key(),
+        name,
+        signature: await signer.sign(`farplug login ${code}`),
+      }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    });
+    const { error = "", token = "" } = await response.json<Record<string, string>>();
+    this.token = token;
+    return { error, status: response.status };
+  }
+
+  /** The directory with names in place of the identifiers. */
+  async directory() {
+    const response = await request("/api/directory", {
+      headers: { authorization: `Bearer ${this.token}` },
+    });
+    const body = await response.json<Partial<Directory> & { error?: string }>();
+    const { computers = [], error = "", members = [], teams = [], userId, users = [] } = body;
+    const names = new Map([...teams, ...users].map(({ id, name }) => [id as string, name]));
+    return {
+      computers: computers.map((found) => `${names.get(found.userId)}: ${found.name}`),
+      error,
+      keys: computers.map(({ key }) => key as string),
+      members: members.map((found) => `${names.get(found.teamId)}: ${names.get(found.userId)}`),
+      status: response.status,
+      user: names.get(userId ?? ""),
+    };
+  }
+}
+
+const codeFor = async (user: Browser) =>
+  find(/farplug login (?<found>[A-Z0-9-]{14})/u, (await user.send("/computers/codes")).text);
+
+const addComputer = async (user: Browser, name: string) => {
+  const computer = new Computer();
+  await computer.logIn(await codeFor(user), name);
+  return computer;
+};
+
+describe("sign-in", () => {
+  it("shows the person's own page", async () => {
+    const browser = new Browser();
+    expect((await browser.open("/")).text).toContain("Sign in with GitHub");
+    expect((await browser.signIn("ada")).location).toBe("/");
+    expect((await browser.open("/")).text).toContain("<small>ada</small>");
+  });
+
+  it("ends with the sign-out, also for a copy of the cookie", async () => {
+    const ada = await signedIn("ada");
+    expect((await ada.send("/sign-out")).text).toContain("Sign in with GitHub");
+    expect((await sql("SELECT * FROM sessions")).results).toStrictEqual([]);
+  });
+
+  it("ends after its time", async () => {
+    const ada = await signedIn("ada");
+    await sql("UPDATE sessions SET expires_at = 0");
+    expect((await ada.open("/")).text).toContain("Sign in with GitHub");
+  });
+
+  it("refuses an answer that this browser did not ask for", async () => {
+    const browser = new Browser();
+    await browser.open("/sign-in?next=/");
+    expect((await browser.open("/sign-in/callback?code=ada&state=other")).status).toBe(502);
+    expect((await browser.open("/")).text).toContain("Sign in with GitHub");
+  });
+
+  it("refuses a code that GitHub does not know", async () => {
+    expect((await new Browser().signIn("nobody")).status).toBe(502);
+  });
+
+  it("returns when the person cancels", async () => {
+    const answer = await new Browser().open("/sign-in/callback?error=access_denied&state=any");
+    expect(answer.location).toBe("/");
+  });
+
+  it.each(["https://evil.test/", "//evil.test", String.raw`/\evil.test`])(
+    "does not go to %s",
+    async (next) => {
+      const answer = await new Browser().open(
+        `/sign-in?${new URLSearchParams({ next }).toString()}`,
+      );
+      expect(answer.status).toBe(400);
+    },
+  );
+});
+
+describe("teams", () => {
+  it("let a person join with a link, once", async () => {
+    const [ada, bob, eve] = [await signedIn("ada"), await signedIn("bob"), await signedIn("eve")];
+    const team = await createTeam(ada);
+    const link = await invite(ada, team);
+    expect((await bob.open(link)).text).toContain("ada invites you");
+    expect((await bob.send(link)).text).toContain("<span>bob</span>");
+    expect((await ada.open(team)).text).toContain("<span>bob</span>");
+    expect((await eve.open(link)).status).toBe(410);
+    expect((await eve.send(link)).status).toBe(410);
+    expect((await eve.open(team)).status).toBe(404);
+  });
+
+  it("show the invitation after the sign-in", async () => {
+    const ada = await signedIn("ada");
+    const link = await invite(ada, await createTeam(ada));
+    const bob = new Browser();
+    expect((await bob.open(link)).text).toContain(encodeURIComponent(link));
+    expect((await bob.signIn("bob", link)).location).toBe(link);
+  });
+
+  it("keep an invitation that a member opens", async () => {
+    const [ada, bob] = [await signedIn("ada"), await signedIn("bob")];
+    const link = await invite(ada, await createTeam(ada));
+    expect((await ada.open(link)).text).toContain("already a member");
+    expect((await bob.send(link)).status).toBe(200);
+  });
+
+  it("end an invitation that is too old, cancelled, or from a removed owner", async () => {
+    const [ada, bob, eve] = [await signedIn("ada"), await signedIn("bob"), await signedIn("eve")];
+    const team = await teamOf(ada, bob);
+
+    const old = await invite(ada, team);
+    await sql("UPDATE invitations SET expires_at = 0");
+    expect((await eve.send(old)).status).toBe(410);
+
+    const cancelled = await invite(ada, team);
+    const cancel = find(/action="(?<found>[^"]*\/cancel)"/u, (await ada.open(team)).text);
+    await ada.send(cancel);
+    expect((await eve.send(cancelled)).status).toBe(410);
+
+    const bobPath = await memberPath(ada, team, "bob");
+    await ada.send(`${bobPath}/role`, { role: "owner" });
+    const fromBob = await invite(bob, team);
+    await ada.send(`${bobPath}/remove`);
+    expect((await bob.send(fromBob)).status).toBe(410);
+  });
+
+  it("end the invitations of an owner who becomes a member", async () => {
+    const [ada, bob, eve] = [await signedIn("ada"), await signedIn("bob"), await signedIn("eve")];
+    const team = await teamOf(ada, bob);
+    const bobPath = await memberPath(ada, team, "bob");
+    await ada.send(`${bobPath}/role`, { role: "owner" });
+    const fromBob = await invite(bob, team);
+    await ada.send(`${bobPath}/role`, { role: "member" });
+    expect((await eve.send(fromBob)).status).toBe(410);
+  });
+
+  it("let only owners change them", async () => {
+    const [ada, bob, eve] = [await signedIn("ada"), await signedIn("bob"), await signedIn("eve")];
+    const team = await teamOf(ada, bob);
+    const adaPath = await memberPath(ada, team, "ada");
+    const bobPath = await memberPath(ada, team, "bob");
+    await invite(ada, team);
+    const cancel = find(/action="(?<found>[^"]*\/cancel)"/u, (await ada.open(team)).text);
+    for (const other of [bob, eve]) {
+      expect((await other.send(`${team}/invitations`)).status).toBe(404);
+      expect((await other.send(`${team}/delete`)).status).toBe(404);
+      expect((await other.send(`${adaPath}/remove`)).status).toBe(404);
+      expect((await other.send(`${bobPath}/role`, { role: "owner" })).status).toBe(404);
+      await other.send(cancel);
+    }
+    expect((await bob.open(team)).text).not.toContain("Invitations");
+    const { text } = await ada.open(team);
+    expect(text).toContain("7 days left");
+    expect(text).toContain("<span>bob</span>");
+  });
+
+  it("always have an owner", async () => {
+    const [ada, bob] = [await signedIn("ada"), await signedIn("bob")];
+    const team = await teamOf(ada, bob);
+    const adaPath = await memberPath(ada, team, "ada");
+    expect((await ada.send(`${adaPath}/remove`)).status).toBe(409);
+    expect((await ada.send(`${adaPath}/role`, { role: "member" })).status).toBe(409);
+    await ada.send(`${await memberPath(ada, team, "bob")}/role`, { role: "owner" });
+    expect((await ada.send(`${adaPath}/remove`)).text).toContain("Make a team to share");
+    expect((await ada.open(team)).status).toBe(404);
+    expect((await bob.open(team)).status).toBe(200);
+  });
+
+  it("let a member leave, and an owner delete them", async () => {
+    const [ada, bob] = [await signedIn("ada"), await signedIn("bob")];
+    const team = await teamOf(ada, bob);
+    await bob.send(`${await memberPath(bob, team, "bob")}/remove`);
+    expect((await bob.open(team)).status).toBe(404);
+    await ada.send(`${team}/delete`);
+    expect((await ada.open(team)).status).toBe(404);
+  });
+
+  it("show a name as text", async () => {
+    const ada = await signedIn("ada");
+    await ada.send("/teams", { name: '<img src=x onerror="alert(1)">' });
+    const { text } = await ada.open("/");
+    expect(text).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expect(text).not.toContain("<img");
+  });
+
+  it.each(["", "   ", "a\nb", "\u202Eevil", "x".repeat(61)])("refuse the name %j", async (name) => {
+    expect((await (await signedIn("ada")).send("/teams", { name })).status).toBe(400);
+  });
+});
+
+describe("computers", () => {
+  it("see the computers of the same user and of the teams", async () => {
+    const [ada, bob, eve] = [await signedIn("ada"), await signedIn("bob"), await signedIn("eve")];
+    const studio = await addComputer(ada, "studio");
+    const laptop = await addComputer(ada, "laptop");
+    const lab = await addComputer(bob, "lab");
+    await addComputer(eve, "other");
+
+    expect((await studio.directory()).computers).toStrictEqual(["ada: laptop", "ada: studio"]);
+    const team = await teamOf(ada, bob);
+    const seen = await laptop.directory();
+    expect(seen.user).toBe("ada");
+    expect(seen.computers).toStrictEqual(["bob: lab", "ada: laptop", "ada: studio"]);
+    expect(seen.keys).toStrictEqual([await lab.key(), await laptop.key(), await studio.key()]);
+    expect(seen.members.toSorted()).toStrictEqual(["Lab: ada", "Lab: bob"]);
+
+    await ada.send(`${await memberPath(ada, team, "bob")}/remove`);
+    const after = await lab.directory();
+    expect(after.computers).toStrictEqual(["bob: lab"]);
+    expect(after.members).toStrictEqual([]);
+  });
+
+  it("use a code once", async () => {
+    const code = await codeFor(await signedIn("ada"));
+    expect(await new Computer().logIn(code, "studio")).toStrictEqual({ error: "", status: 200 });
+    expect((await new Computer().logIn(code, "other")).error).toBe("CodeOver");
+  });
+
+  it("cannot use an old code", async () => {
+    const code = await codeFor(await signedIn("ada"));
+    await sql("UPDATE login_codes SET expires_at = 0");
+    expect((await new Computer().logIn(code, "studio")).error).toBe("CodeOver");
+  });
+
+  it("must have the private key, and a wrong signature does not use the code", async () => {
+    const code = await codeFor(await signedIn("ada"));
+    const computer = new Computer();
+    expect((await computer.logIn(code, "studio", new Computer())).error).toBe("WrongSignature");
+    expect((await computer.logIn(code, "studio")).status).toBe(200);
+  });
+
+  it("have one place, also after a new login of the same or another user", async () => {
+    const [ada, bob] = [await signedIn("ada"), await signedIn("bob")];
+    const computer = await addComputer(ada, "studio");
+    await computer.logIn(await codeFor(ada), "desk");
+    const { text } = await ada.open("/");
+    expect(text).toContain("<span>desk</span>");
+    expect(text).not.toContain("<span>studio</span>");
+    await computer.logIn(await codeFor(bob), "desk");
+    expect((await ada.open("/")).text).toContain("You have no computers yet");
+    expect((await bob.open("/")).text).toContain("<span>desk</span>");
+  });
+
+  it("lose the access when their user removes them", async () => {
+    const [ada, eve] = [await signedIn("ada"), await signedIn("eve")];
+    const computer = await addComputer(ada, "studio");
+    const remove = `/computers/${await computer.key()}/remove`;
+    expect((await eve.send(remove)).status).toBe(404);
+    expect((await computer.directory()).status).toBe(200);
+    await ada.send(remove);
+    const answer = await computer.directory();
+    expect(answer.status).toBe(401);
+    expect(answer.error).toBe("SignedOut");
+  });
+
+  it("can log out", async () => {
+    const ada = await signedIn("ada");
+    const { token } = await addComputer(ada, "studio");
+    await request("/api/logout", { headers: { authorization: `Bearer ${token}` }, method: "POST" });
+    expect((await ada.open("/")).text).toContain("You have no computers yet");
+  });
+});
+
+describe("protection", () => {
+  it("refuses a form from another web page", async () => {
+    const ada = await signedIn("ada");
+    for (const sender of ["https://evil.test", "null"]) {
+      expect((await ada.send("/teams", { name: "Lab" }, sender)).status).toBe(403);
+    }
+    expect((await ada.open("/")).text).not.toContain("Lab");
+  });
+
+  it("gives every answer the same headers", async () => {
+    for (const path of ["/", "/style.css", "/nothing", "/api/directory"]) {
+      const { headers } = await request(path);
+      expect(headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      expect(headers.get("cache-control")).toBe("no-store");
+    }
+  });
+
+  it("keeps no secret as readable text", async () => {
+    const ada = await signedIn("ada");
+    const link = await invite(ada, await createTeam(ada));
+    const code = await codeFor(ada);
+    const { token } = await addComputer(ada, "studio");
+    const tables = ["sessions", "invitations", "login_codes", "computers"];
+    const all = await Promise.all(tables.map((table) => sql(`SELECT * FROM ${table}`)));
+    const stored = JSON.stringify(all.map(({ results }) => results));
+    for (const secret of [link.replace("/invitations/", ""), code.replaceAll("-", ""), token]) {
+      expect(stored).not.toContain(secret);
+    }
+  });
+});
