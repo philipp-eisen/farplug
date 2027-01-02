@@ -12,6 +12,7 @@
     "check:e2e": "ruff format --check e2e && ruff check e2e",
     "check:host": "cd host && blood check && blood lint *.blood && blood test",
     "check:typescript": "oxfmt --check . && effect-tsgo tsc && effect-tsgo tsc -p server && effect-tsgo oxlint --type-aware --config .oxlintrc.jsonc page server && knip && bun --bun vitest run",
+    "deploy": "cd server && wrangler d1 migrations apply yoinkport --remote && wrangler deploy",
     "test:e2e": "e2e/run",
     "test:e2e:client": "e2e/run client"
   },

@@ -675,35 +675,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "yoinkport"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "clap",
- "data-encoding",
- "iroh",
- "rand",
- "reqwest",
- "rustix",
- "serde",
- "serde_json",
- "subtle",
- "tempfile",
- "thiserror 2.0.28",
- "tokio",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "yoinkport-helper"
-version = "0.0.0"
-dependencies = [
- "serde_json",
- "signal-hook",
- "tempfile",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3875,6 +3846,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7d8a75eaf6557bb84a65ace8609883db44a29951042ada9b393151532e41fcb"
 dependencies = [
  "xml-rs",
+]
+
+[[package]]
+name = "yoinkport"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "data-encoding",
+ "iroh",
+ "rand",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.28",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "yoinkport-helper"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "signal-hook",
+ "tempfile",
 ]
 
 [[package]]

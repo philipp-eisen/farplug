@@ -3,13 +3,20 @@
   "name": "yoinkport",
   "main": "worker.ts",
   "compatibility_date": "2026-12-16",
-  "workers_dev": true,
+  // One address only, because GitHub and the cookies know this one.
+  "workers_dev": false,
+  "routes": [{ "pattern": "yoinkport.com", "custom_domain": true }],
   "preview_urls": false,
   "send_metrics": false,
   // Only our own messages. The address of an invitation contains its secret.
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   "d1_databases": [
-    { "binding": "DB", "database_name": "yoinkport", "migrations_dir": "migrations" },
+    {
+      "binding": "DB",
+      "database_name": "yoinkport",
+      "database_id": "12ec315e-eaed-421b-9dea-b9d5a45f7bca",
+      "migrations_dir": "migrations",
+    },
   ],
   "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
   "migrations": [{ "tag": "relay", "new_sqlite_classes": ["Relay"] }],

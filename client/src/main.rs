@@ -46,7 +46,7 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
         /// The address of the server
-        #[arg(long, env = "YOINKPORT_SERVER")]
+        #[arg(long, env = "YOINKPORT_SERVER", default_value = "https://yoinkport.com")]
         server: Url,
     },
     /// Remove this computer from your account

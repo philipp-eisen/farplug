@@ -1,6 +1,6 @@
 # Design: USB devices for a team
 
-Status: in work. `client/` has `request` and `lend` between two computers. macOS and Linux can lend and receive. `server/` is the control plane with sign-in, teams, invitations and computers. `yoinkport login` adds a computer. With `yoinkport service`, the computers of a user and of a team share devices with `share`, `devices` and `connect`. The approval of a new computer by another one, the start of the service with the computer and the app do not exist yet. Our relay works, but the client still uses the public ones.
+Status: in work. `client/` has `request` and `lend` between two computers. macOS and Linux can lend and receive. `server/` is the control plane with sign-in, teams, invitations and computers, at https://yoinkport.com. `yoinkport login` adds a computer. With `yoinkport service`, the computers of a user and of a team share devices with `share`, `devices` and `connect`. The approval of a new computer by another one, the start of the service with the computer and the app do not exist yet. Our relay works, but the client still uses the public ones.
 
 People install a client on their computers and sign in. Each computer can share its USB devices with the other computers of the same user and of the teams of this user, and a shared device looks like a local one there. A person who has no client can lend a device one time, through a link. This is today's feature.
 
