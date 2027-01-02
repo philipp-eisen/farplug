@@ -37,7 +37,7 @@ const logged: Array<string> = [];
 
 const server = new Miniflare(
   convertV4MiniflareOptions({
-    bindings: { GITHUB_CLIENT_ID: "farplug", GITHUB_CLIENT_SECRET: "hidden" },
+    bindings: { GITHUB_CLIENT_ID: "yoinkport", GITHUB_CLIENT_SECRET: "hidden" },
     compatibilityDate: "2026-12-16",
     d1Databases: ["DB"],
     durableObjects: { RELAY: { className: "Relay", useSQLite: true } },
@@ -177,7 +177,7 @@ class Computer {
         code: shown,
         key: this.key,
         name,
-        signature: signer.sign(new TextEncoder().encode(`farplug login ${code}`)).toHex(),
+        signature: signer.sign(new TextEncoder().encode(`yoinkport login ${code}`)).toHex(),
       }),
       headers: { "content-type": "application/json" },
       method: "POST",
@@ -207,7 +207,7 @@ class Computer {
 }
 
 const codeFor = async (user: Browser) =>
-  find(/farplug login (?<found>[A-Z0-9-]{14})/u, (await user.send("/computers/codes")).text);
+  find(/yoinkport login (?<found>[A-Z0-9-]{14})/u, (await user.send("/computers/codes")).text);
 
 const addComputer = async (user: Browser, name: string) => {
   const computer = new Computer();
@@ -618,14 +618,14 @@ describe("the relay", () => {
 });
 
 describe("the client", () => {
-  const program = `${process.cwd()}/client/target/debug/farplug`;
+  const program = `${process.cwd()}/client/target/debug/yoinkport`;
   const homes: Array<string> = [];
 
   /** The program on one computer, with its own home directory. */
   const install = async () => {
-    const home = await mkdtemp(`${tmpdir()}/farplug-`);
+    const home = await mkdtemp(`${tmpdir()}/yoinkport-`);
     homes.push(home);
-    const env = { FARPLUG_SERVER: origin, HOME: home };
+    const env = { HOME: home, YOINKPORT_SERVER: origin };
     const run = (...words: ReadonlyArray<string>) => {
       const { promise, resolve } = Promise.withResolvers<string>();
       execFile(program, words, { env }, (_error, stdout, stderr) => {
@@ -633,7 +633,7 @@ describe("the client", () => {
       });
       return promise;
     };
-    return { account: `${home}/.config/farplug/account.json`, run };
+    return { account: `${home}/.config/yoinkport/account.json`, run };
   };
 
   afterAll(() => Promise.all(homes.map((home) => rm(home, { recursive: true }))));
@@ -643,7 +643,7 @@ describe("the client", () => {
     await teamOf(ada, bob);
     await addComputer(bob, "lab");
     const { account, run } = await install();
-    expect(await run("computers")).toContain("Run farplug login");
+    expect(await run("computers")).toContain("Run yoinkport login");
 
     const code = await codeFor(ada);
     expect(await run("login", code.toLowerCase(), "--name", "studio")).toBe(
@@ -658,7 +658,7 @@ describe("the client", () => {
     await run("login", await codeFor(ada), "--name", "desk");
     expect(await run("computers")).not.toContain("studio");
     expect(await run("logout")).toContain("no longer in your account");
-    expect(await run("computers")).toContain("Run farplug login");
+    expect(await run("computers")).toContain("Run yoinkport login");
     expect((await ada.open("/")).text).toContain("You have no computers yet");
   });
 
@@ -671,7 +671,7 @@ describe("the client", () => {
       (await ada.open("/")).text,
     );
     await ada.send(remove);
-    expect(await run("computers")).toContain("Run farplug login");
+    expect(await run("computers")).toContain("Run yoinkport login");
     expect(await run("login", await codeFor(ada))).toContain("account of ada");
   });
 

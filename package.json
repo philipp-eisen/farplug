@@ -1,9 +1,9 @@
 {
-  "name": "farplug",
+  "name": "yoinkport",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun run build:page && bun run build:server && cd host && blood pkg fetch && blood build -o ../dist/farplug",
+    "build": "bun run build:page && bun run build:server && cd host && blood pkg fetch && blood build -o ../dist/yoinkport",
     "build:client": "scripts/build-client",
     "build:server": "cd server && wrangler deploy --dry-run --outdir ../dist/server",
     "build:page": "bun build page/index.html --compile --target=browser --minify --outdir=dist && scripts/embed-page",

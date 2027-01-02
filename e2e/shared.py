@@ -16,7 +16,7 @@ import usb.util
 from simulated_device import PRODUCT, VENDOR
 
 HERE = pathlib.Path(__file__).parent
-ORIGIN = pathlib.Path(tempfile.gettempdir()) / "farplug-origin"
+ORIGIN = pathlib.Path(tempfile.gettempdir()) / "yoinkport-origin"
 DEADLINE_SECONDS = 30
 IS_PUBLIC = "--public" in sys.argv
 
@@ -58,7 +58,7 @@ def start_program() -> tuple[subprocess.Popen, str]:
     if not IS_PUBLIC:
         environment["PATH"] = f"{HERE / 'fake-bin'}:{environment['PATH']}"
     program = subprocess.Popen(
-        [HERE.parent / "dist/farplug"], env=environment, stderr=subprocess.PIPE, text=True
+        [HERE.parent / "dist/yoinkport"], env=environment, stderr=subprocess.PIPE, text=True
     )
     started = time.monotonic()
     link = next(found for line in program.stderr if (found := link_in(line)))

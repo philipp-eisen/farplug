@@ -2,17 +2,17 @@
 
 use std::{io, time::Duration};
 
-use farplug::{
-    borrow::Ports,
-    device::{Device, Speed},
-    lend::Source,
-    wire,
-};
 use iroh::{Endpoint, RelayMode, SecretKey, endpoint::presets};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex, split},
     sync::mpsc,
     time::timeout,
+};
+use yoinkport::{
+    borrow::Ports,
+    device::{Device, Speed},
+    lend::Source,
+    wire,
 };
 
 pub const SOON: Duration = Duration::from_secs(20);

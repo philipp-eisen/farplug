@@ -7,13 +7,13 @@ const document = (title: string, user: User | undefined, content: Markup): strin
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>${title} · Farplug</title>
+        <title>${title} · Yoinkport</title>
         <link rel="icon" href="data:," />
         <link rel="stylesheet" href="/style.css" />
       </head>
       <body>
         <header>
-          <a href="/">Farplug</a>
+          <a href="/">Yoinkport</a>
           ${
             user === undefined
               ? nothing
@@ -95,8 +95,8 @@ export const loginCode = (user: User, code: string): string =>
   document(
     "Add a computer",
     user,
-    html`<p>Install Farplug on the computer, and run this command there:</p>
-      <code>farplug login ${code.match(/.{4}/gu)?.join("-") ?? code}</code>
+    html`<p>Install Yoinkport on the computer, and run this command there:</p>
+      <code>yoinkport login ${code.match(/.{4}/gu)?.join("-") ?? code}</code>
       <p>The code works once, for 10 minutes. Do not give it to another person.</p>
       <p><a href="/">Done</a></p>`,
   );
@@ -220,7 +220,7 @@ export const refusals: Readonly<
   LastOwner: { status: 409, text: "A team needs an owner. Make another member owner first." },
   NoAccess: { status: 404, text: "This page does not exist, or you cannot use it." },
   SignInFailed: { status: 502, text: "The sign-in with GitHub did not work. Try it again." },
-  SignedOut: { status: 401, text: "This computer is not signed in. Run farplug login." },
+  SignedOut: { status: 401, text: "This computer is not signed in. Run yoinkport login." },
   WrongSignature: { status: 403, text: "The signature of this computer is not correct." },
 };
 

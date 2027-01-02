@@ -75,7 +75,7 @@ pub enum Error {
     Account(#[from] account::Error),
     #[error("The service already runs on this computer.")]
     Running,
-    #[error("The service does not run. Start it with farplug service.")]
+    #[error("The service does not run. Start it with yoinkport service.")]
     NotRunning,
     #[error("The service stopped.")]
     Stopped,
@@ -322,7 +322,7 @@ fn choose(
     match found[..] {
         [one] => Ok(one),
         _ if hints.is_empty() => {
-            Err("No computer shares this device with you now. Run farplug devices to see all.".to_owned())
+            Err("No computer shares this device with you now. Run yoinkport devices to see all.".to_owned())
         }
         _ => Err(format!("Say which computer you mean: {}", hints.join(", "))),
     }

@@ -455,7 +455,7 @@ static int connectTo(const char *path) {
 int main(int count, char **arguments) {
   @autoreleasepool {
     debug = getenv("LEND_DEBUG") != NULL;
-    if (count < 2) { tell(@"This program is a part of farplug. Do not start it."); return 2; }
+    if (count < 2) { tell(@"This program is a part of yoinkport. Do not start it."); return 2; }
     if (geteuid() != 0) { tell(@"This program needs administrator rights."); return 1; }
     unsigned vendor = APPLE, first = FIRST_PHONE, last = LAST_PHONE;
     if (count > 2) {

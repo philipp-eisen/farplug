@@ -41,11 +41,12 @@ export const Login = Schema.Struct({
   code: Schema.String,
   key: ComputerKey,
   name: Name,
-  /** Shows that the computer has the private key. It is over `farplug login ` and the code. */
+  /** Shows that the computer has the private key. It is over `yoinkport login ` and the code. */
   signature: Schema.Uint8ArrayFromHex,
 });
 
-const signedText = (code: string): Uint8Array => new TextEncoder().encode(`farplug login ${code}`);
+const signedText = (code: string): Uint8Array =>
+  new TextEncoder().encode(`yoinkport login ${code}`);
 
 /**
  * Adds a computer. It gets the secret with which it asks for its directory, and the name of its

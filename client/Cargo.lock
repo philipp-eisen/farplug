@@ -675,7 +675,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "farplug"
+name = "yoinkport"
 version = "0.0.0"
 dependencies = [
  "anyhow",
@@ -695,7 +695,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "farplug-helper"
+name = "yoinkport-helper"
 version = "0.0.0"
 dependencies = [
  "serde_json",
