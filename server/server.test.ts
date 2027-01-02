@@ -1,12 +1,15 @@
 import { execFile } from "node:child_process";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "@effect/vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "@effect/vitest";
+import { blake3 } from "@noble/hashes/blake3.js";
 import type { Effect } from "effect";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 
 import type { readDirectory } from "./computers.ts";
+import type { Relay } from "./relay.ts";
 
 type Directory = Effect.Success<ReturnType<typeof readDirectory>>;
 
@@ -37,6 +40,7 @@ const server = new Miniflare(
     bindings: { GITHUB_CLIENT_ID: "farplug", GITHUB_CLIENT_SECRET: "hidden" },
     compatibilityDate: "2026-12-16",
     d1Databases: ["DB"],
+    durableObjects: { RELAY: { className: "Relay", useSQLite: true } },
     handleStructuredLogs: ({ message }) => {
       logged.push(message);
     },
@@ -156,22 +160,14 @@ const teamOf = async (owner: Browser, ...others: ReadonlyArray<Browser>) => {
 };
 
 class Computer {
-  readonly #keys = crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  readonly #keys = generateKeyPairSync("ed25519");
+  readonly key = Uint8Array.fromBase64(this.#keys.publicKey.export({ format: "jwk" }).x ?? "", {
+    alphabet: "base64url",
+  }).toHex();
   token = "";
 
-  async key() {
-    const { publicKey } = (await this.#keys) as CryptoKeyPair;
-    return new Uint8Array((await crypto.subtle.exportKey("raw", publicKey)) as ArrayBuffer).toHex();
-  }
-
-  async sign(text: string) {
-    const { privateKey } = (await this.#keys) as CryptoKeyPair;
-    const signature = await crypto.subtle.sign(
-      "Ed25519",
-      privateKey,
-      new TextEncoder().encode(text),
-    );
-    return new Uint8Array(signature).toHex();
+  sign(text: Uint8Array) {
+    return new Uint8Array(sign(undefined, text, this.#keys.privateKey));
   }
 
   async logIn(shown: string, name: string, signer: Computer = this) {
@@ -179,9 +175,9 @@ class Computer {
     const response = await request("/api/login", {
       body: JSON.stringify({
         code: shown,
-        key: await this.key(),
+        key: this.key,
         name,
-        signature: await signer.sign(`farplug login ${code}`),
+        signature: signer.sign(new TextEncoder().encode(`farplug login ${code}`)).toHex(),
       }),
       headers: { "content-type": "application/json" },
       method: "POST",
@@ -390,7 +386,7 @@ describe("computers", () => {
     const seen = await laptop.directory();
     expect(seen.user).toBe("ada");
     expect(seen.computers).toStrictEqual(["bob: lab", "ada: laptop", "ada: studio"]);
-    expect(seen.keys).toStrictEqual([await lab.key(), await laptop.key(), await studio.key()]);
+    expect(seen.keys).toStrictEqual([lab.key, laptop.key, studio.key]);
     expect(seen.members.toSorted()).toStrictEqual(["Lab: ada", "Lab: bob"]);
 
     await ada.send(`${await memberPath(ada, team, "bob")}/remove`);
@@ -437,7 +433,7 @@ describe("computers", () => {
   it("lose the access when their user removes them", async () => {
     const [ada, eve] = [await signedIn("ada"), await signedIn("eve")];
     const computer = await addComputer(ada, "studio");
-    const remove = `/computers/${await computer.key()}/remove`;
+    const remove = `/computers/${computer.key}/remove`;
     expect((await eve.send(remove)).status).toBe(404);
     expect((await computer.directory()).status).toBe(200);
     await ada.send(remove);
@@ -451,6 +447,173 @@ describe("computers", () => {
     const { token } = await addComputer(ada, "studio");
     await request("/api/logout", { headers: { authorization: `Bearer ${token}` }, method: "POST" });
     expect((await ada.open("/")).text).toContain("You have no computers yet");
+  });
+});
+
+const bytesOf = (key: string) => [...Uint8Array.fromHex(key)];
+
+/** A connection to the relay of one computer, which speaks the protocol of iroh. */
+class Visitor {
+  readonly #frames: Array<Uint8Array> = [];
+  readonly #socket: WebSocket;
+  readonly #url: string;
+
+  constructor(owner: string) {
+    this.#url = new URL(`/relay/${owner}/`, origin).href;
+    this.#socket = new WebSocket(new URL("relay", this.#url).href, [
+      "iroh-relay-v3",
+      "iroh-relay-v2",
+    ]);
+    this.#socket.binaryType = "arraybuffer";
+    this.#socket.addEventListener("message", ({ data }) => {
+      this.#frames.push(new Uint8Array(data as ArrayBuffer));
+    });
+  }
+
+  get isClosed() {
+    return this.#socket.readyState > WebSocket.OPEN;
+  }
+
+  async next(): Promise<ReadonlyArray<number>> {
+    await vi.waitUntil(() => this.#frames.length > 0, { interval: 2 });
+    return [...(this.#frames.shift() ?? [])];
+  }
+
+  send(...bytes: ReadonlyArray<number>) {
+    this.#socket.send(Uint8Array.from(bytes));
+  }
+
+  async answer(computer: Computer, url = this.#url) {
+    const [type, ...challenge] = await this.next();
+    expect([type, challenge.length]).toStrictEqual([0, 16]);
+    const signed = blake3
+      .create({ context: new TextEncoder().encode("iroh-relay handshake v3 challenge signature") })
+      .update(Uint8Array.from(challenge))
+      .update(new TextEncoder().encode(url))
+      .digest();
+    this.send(1, ...bytesOf(computer.key), 64, ...computer.sign(signed));
+  }
+
+  close() {
+    this.#socket.close();
+  }
+}
+
+const isClosed = (visitor: Visitor, timeout = 2000) =>
+  vi.waitUntil(() => visitor.isClosed, { interval: 2, timeout });
+
+const visit = async (owner: Computer, computer: Computer) => {
+  const visitor = new Visitor(owner.key);
+  await visitor.answer(computer);
+  expect(await visitor.next()).toStrictEqual([2]);
+  return visitor;
+};
+
+describe("the relay", () => {
+  it("carries data between a computer and its visitors, and not between two visitors", async () => {
+    const [ada, bob] = [await signedIn("ada"), await signedIn("bob")];
+    await teamOf(ada, bob);
+    const studio = await addComputer(ada, "studio");
+    const [laptop, lab] = [await addComputer(ada, "laptop"), await addComputer(bob, "lab")];
+    const [home, one, other] = [
+      await visit(studio, studio),
+      await visit(studio, laptop),
+      await visit(studio, lab),
+    ];
+    one.send(4, ...bytesOf(lab.key), 0, 7);
+    one.send(4, ...bytesOf(studio.key), 0, 8);
+    expect(await home.next()).toStrictEqual([6, ...bytesOf(laptop.key), 0, 8]);
+    home.send(5, ...bytesOf(lab.key), 0, 9);
+    // The first frame that arrives is not the one of the other visitor.
+    expect(await other.next()).toStrictEqual([7, ...bytesOf(studio.key), 0, 9]);
+    other.send(9, 1, 2, 3, 4, 5, 6, 7, 8);
+    expect(await other.next()).toStrictEqual([10, 1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("gives the data to the newest connection of a computer", async () => {
+    const ada = await signedIn("ada");
+    const [studio, laptop] = [await addComputer(ada, "studio"), await addComputer(ada, "laptop")];
+    const visitor = await visit(studio, laptop);
+    const old = await visit(studio, studio);
+    const home = await visit(studio, studio);
+    old.close();
+    await isClosed(old);
+    visitor.send(4, ...bytesOf(studio.key), 0, 1);
+    expect(await home.next()).toStrictEqual([6, ...bytesOf(laptop.key), 0, 1]);
+  });
+
+  it("still knows the newest connection after a sleep", async () => {
+    const ada = await signedIn("ada");
+    const [studio, laptop] = [await addComputer(ada, "studio"), await addComputer(ada, "laptop")];
+    const visitor = await visit(studio, laptop);
+    // The relay keeps connections in no certain order, so one try could pass by accident.
+    const homes = [
+      await visit(studio, studio),
+      await visit(studio, studio),
+      await visit(studio, studio),
+    ];
+    await server.unsafeEvictDurableObject("", "Relay", { name: studio.key });
+    visitor.send(4, ...bytesOf(studio.key), 0, 1);
+    expect(await homes.at(-1)?.next()).toStrictEqual([6, ...bytesOf(laptop.key), 0, 1]);
+  });
+
+  it("closes the connection of a computer that lost its access", async () => {
+    const [ada, bob] = [await signedIn("ada"), await signedIn("bob")];
+    await teamOf(ada, bob);
+    const [studio, lab] = [await addComputer(ada, "studio"), await addComputer(bob, "lab")];
+    const home = await visit(studio, studio);
+    const visitor = await visit(studio, lab);
+    const relays = await server.getDurableObjectNamespace("RELAY");
+    const relay = relays.get(relays.idFromName(studio.key)) as unknown as Relay;
+    await relay.check();
+    expect(visitor.isClosed).toBe(false);
+    await sql("DELETE FROM teams");
+    await relay.check();
+    await isClosed(visitor);
+    expect(home.isClosed).toBe(false);
+  });
+
+  it("refuses computers that share nothing with the owner", async () => {
+    const [ada, eve] = [await signedIn("ada"), await signedIn("eve")];
+    const [studio, stranger] = [await addComputer(ada, "studio"), await addComputer(eve, "x")];
+    for (const computer of [stranger, new Computer()]) {
+      const visitor = new Visitor(studio.key);
+      await visitor.answer(computer);
+      await isClosed(visitor);
+    }
+  });
+
+  it("refuses a wrong signature, and one for another relay", async () => {
+    const ada = await signedIn("ada");
+    const [studio, laptop] = [await addComputer(ada, "studio"), await addComputer(ada, "laptop")];
+    const copied = new Visitor(studio.key);
+    await copied.answer(laptop, `https://evil.example/relay/${studio.key}/`);
+    await isClosed(copied);
+    const silent = new Visitor(studio.key);
+    await silent.next();
+    silent.send(4, ...bytesOf(studio.key), 0, 1);
+    await isClosed(silent);
+  });
+
+  it("stays open for the owner when strangers fill it", async () => {
+    const ada = await signedIn("ada");
+    const studio = await addComputer(ada, "studio");
+    const strangers = Array.from({ length: 33 }, () => new Visitor(studio.key));
+    await Promise.all(strangers.map((stranger) => stranger.next()));
+    await vi.waitUntil(() => strangers.filter((stranger) => stranger.isClosed).length === 1);
+    await visit(studio, studio);
+  });
+
+  it("closes a connection that says nothing", { timeout: 20_000 }, async () => {
+    const visitor = new Visitor("0".repeat(64));
+    await isClosed(visitor, 15_000);
+  });
+
+  it("answers only the protocol that it knows", async () => {
+    const address = `/relay/${"0".repeat(64)}`;
+    expect((await request(`${address}/relay`)).status).toBe(426);
+    expect((await request(`${address}/ping`)).headers.get("access-control-allow-origin")).toBe("*");
+    expect((await request("/relay/0/relay")).status).toBe(404);
   });
 });
 
