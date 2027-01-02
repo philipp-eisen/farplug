@@ -22,6 +22,7 @@ use tokio::{
     signal::unix::{SignalKind, signal},
     time::timeout,
 };
+use tracing_subscriber::EnvFilter;
 
 /// The relay normally answers in about one second.
 const ONLINE_WITHIN: Duration = Duration::from_secs(20);
@@ -65,6 +66,8 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // `RUST_LOG=iroh=debug` shows why a connection does not work.
+    tracing_subscriber::fmt().with_env_filter(EnvFilter::from_default_env()).with_writer(io::stderr).init();
     match Arguments::parse().command {
         Command::Login { code, name, server } => login(server, code, name).await,
         Command::Logout => {
