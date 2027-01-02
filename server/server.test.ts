@@ -1,4 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "@effect/vitest";
 import type { Effect } from "effect";
@@ -449,6 +451,72 @@ describe("computers", () => {
     const { token } = await addComputer(ada, "studio");
     await request("/api/logout", { headers: { authorization: `Bearer ${token}` }, method: "POST" });
     expect((await ada.open("/")).text).toContain("You have no computers yet");
+  });
+});
+
+describe("the client", () => {
+  const program = `${process.cwd()}/client/target/debug/farplug`;
+  const homes: Array<string> = [];
+
+  /** The program on one computer, with its own home directory. */
+  const install = async () => {
+    const home = await mkdtemp(`${tmpdir()}/farplug-`);
+    homes.push(home);
+    const env = { FARPLUG_SERVER: origin, HOME: home };
+    const run = (...words: ReadonlyArray<string>) => {
+      const { promise, resolve } = Promise.withResolvers<string>();
+      execFile(program, words, { env }, (_error, stdout, stderr) => {
+        resolve(stdout + stderr);
+      });
+      return promise;
+    };
+    return { account: `${home}/.config/farplug/account.json`, run };
+  };
+
+  afterAll(() => Promise.all(homes.map((home) => rm(home, { recursive: true }))));
+
+  it("adds a computer, and shows the computers of the team", async () => {
+    const [ada, bob] = [await signedIn("ada"), await signedIn("bob")];
+    await teamOf(ada, bob);
+    await addComputer(bob, "lab");
+    const { account, run } = await install();
+    expect(await run("list")).toContain("Run farplug login");
+
+    const code = await codeFor(ada);
+    expect(await run("login", code.toLowerCase(), "--name", "studio")).toBe(
+      "This computer is now in the account of ada.\n",
+    );
+    expect((await stat(account)).mode % 0o1000).toBe(0o600);
+    expect(await run("list")).toBe(
+      "COMPUTER   USER   TEAM\nlab        bob    Lab\nstudio     ada\n",
+    );
+    expect(await run("login", code)).toContain("This code is wrong, too old or already used");
+
+    await run("login", await codeFor(ada), "--name", "desk");
+    expect(await run("list")).not.toContain("studio");
+    expect(await run("logout")).toContain("no longer in your account");
+    expect(await run("list")).toContain("Run farplug login");
+    expect((await ada.open("/")).text).toContain("You have no computers yet");
+  });
+
+  it("knows when its user removed it on the web page", async () => {
+    const ada = await signedIn("ada");
+    const { run } = await install();
+    await run("login", await codeFor(ada));
+    const remove = find(
+      /action="(?<found>\/computers\/[^"]*\/remove)"/u,
+      (await ada.open("/")).text,
+    );
+    await ada.send(remove);
+    expect(await run("list")).toContain("Run farplug login");
+    expect(await run("login", await codeFor(ada))).toContain("account of ada");
+  });
+
+  it("explains that the server does not answer", async () => {
+    const { run } = await install();
+    expect(await run("login", "ABCD", "--server", "http://127.0.0.1:9")).toContain(
+      "The server does not answer",
+    );
   });
 });
 

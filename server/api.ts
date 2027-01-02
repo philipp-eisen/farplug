@@ -6,7 +6,7 @@ import { Login, logIn, logOut, readDirectory } from "./computers.ts";
 
 const token = Effect.map(
   HttpServerRequest.HttpServerRequest,
-  ({ headers }) => headers["authorization"]?.replace(/^Bearer /u, "") ?? "",
+  ({ headers }) => headers["authorization"]?.replace(/^Bearer /iu, "") ?? "",
 );
 
 /** For the program on a computer. */

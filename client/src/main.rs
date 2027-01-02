@@ -1,4 +1,5 @@
 use std::{
+    io::{self, Write},
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -6,6 +7,7 @@ use std::{
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use farplug::{
+    account::{Account, log_in},
     borrow::{self, borrow},
     helper::Helper,
     lend::{self, lend},
@@ -14,6 +16,7 @@ use farplug::{
     wire,
 };
 use iroh::{Endpoint, endpoint::presets};
+use reqwest::Url;
 use tokio::{
     signal::unix::{SignalKind, signal},
     time::timeout,
@@ -31,6 +34,21 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Add this computer to your account
+    Login {
+        /// The code from the web page. Without it, the program asks for it
+        code: Option<String>,
+        /// The name that you and your teams see. Without it, the name of this computer
+        #[arg(long)]
+        name: Option<String>,
+        /// The address of the server
+        #[arg(long, env = "FARPLUG_SERVER")]
+        server: Url,
+    },
+    /// Remove this computer from your account
+    Logout,
+    /// Show the computers that you can share devices with
+    List,
     /// Ask a person for a USB device
     Request,
     /// Lend a USB device to the person who sent you a code
@@ -46,20 +64,71 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let command = Arguments::parse().command;
+    match Arguments::parse().command {
+        Command::Login { code, name, server } => login(server, code, name).await,
+        Command::Logout => {
+            Account::load()?.log_out().await?;
+            println!("This computer is no longer in your account.");
+            Ok(())
+        }
+        Command::List => list().await,
+        Command::Request => with_endpoint(async |endpoint| request_device(endpoint).await).await,
+        Command::Lend { code, device, helper } => {
+            with_endpoint(async |endpoint| lend_device(endpoint, code, device, helper).await).await
+        }
+    }
+}
+
+async fn login(server: Url, code: Option<String>, name: Option<String>) -> Result<()> {
+    let code = code.map_or_else(|| ask_for_code(&server), Ok)?;
+    let user = log_in(server, &code, &name.unwrap_or_else(computer_name)).await?;
+    println!("This computer is now in the account of {user}.");
+    Ok(())
+}
+
+fn ask_for_code(server: &Url) -> io::Result<String> {
+    println!("Open {server} and select \"Add a computer\".");
+    print!("Code: ");
+    io::stdout().flush()?;
+    let mut code = String::new();
+    io::stdin().read_line(&mut code)?;
+    Ok(code)
+}
+
+/// Without the part for the local network, such as `.local`.
+fn computer_name() -> String {
+    let system = rustix::system::uname();
+    let name = system.nodename().to_string_lossy();
+    name.split('.').next().unwrap_or_default().to_owned()
+}
+
+async fn list() -> Result<()> {
+    let directory = Account::load()?.directory().await?;
+    let users = directory.user_names();
+    let rows = directory.computers.iter().map(|computer| {
+        let is_own = computer.user_id == directory.user_id;
+        let teams = if is_own { String::new() } else { directory.teams_with(&computer.user_id).join(", ") };
+        [computer.name.clone(), users.get(&computer.user_id).copied().unwrap_or("?").to_owned(), teams]
+    });
+    let header = ["COMPUTER", "USER", "TEAM"].map(str::to_owned);
+    let rows: Vec<_> = std::iter::once(header).chain(rows).collect();
+    let width = |column: usize| rows.iter().map(|row| row[column].chars().count()).max().unwrap_or(0);
+    let (first, second) = (width(0), width(1));
+    for [computer, user, teams] in &rows {
+        println!("{}", format!("{computer:first$}   {user:second$}   {teams}").trim_end());
+    }
+    Ok(())
+}
+
+/// Does the work with a connection to the relay, until it is done or somebody stops the program.
+async fn with_endpoint(work: impl AsyncFnOnce(&Endpoint) -> Result<()>) -> Result<()> {
     let endpoint = Endpoint::builder(presets::N0)
         .alpns(vec![wire::PROTOCOL.to_vec()])
         .bind()
         .await
         .context("There is no network connection.")?;
-    let work = async {
-        match command {
-            Command::Request => request_device(&endpoint).await,
-            Command::Lend { code, device, helper } => lend_device(&endpoint, code, device, helper).await,
-        }
-    };
     let result = tokio::select! {
-        result = work => result,
+        result = work(&endpoint) => result,
         result = stopped() => result,
     };
     // This tells the other computer that the loan is over.

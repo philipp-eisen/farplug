@@ -5,7 +5,7 @@ A web page lends a USB device to another computer, where the device looks like a
 - `page/` runs in the browser of the person who has the device. It answers USB/IP requests with WebUSB. It is TypeScript with Effect.
 - `host/` runs on the computer that uses the device. It serves the page, opens a temporary Cloudflare link, and gives the USB/IP connection to the driver. This is `vhci-hcd` on Linux and the program `usbip.app` on macOS. It is Blood.
 - `client/` is the new client, which has a program on both computers and connects them directly. It is Rust, and `helper/` has the part that needs administrator rights. `docs/design.md` describes where this goes. It will replace `host/`.
-- `server/` is the control plane, a Cloudflare Worker with the users, teams and computers. It is TypeScript with Effect. The client does not use it yet.
+- `server/` is the control plane, a Cloudflare Worker with the users, teams and computers. It is TypeScript with Effect.
 - `e2e/` tests all parts with a simulated USB device, on Linux in a virtual machine.
 
 The host does not look into the USB/IP data, and it knows nothing about types of devices. Keep it so.
@@ -21,6 +21,6 @@ The host does not look into the USB/IP data, and it knows nothing about types of
 
 ## Commands
 
-- `bun run build` builds the page, the server and the program `dist/farplug`. Run it before `check`, because the host includes the built page and the test of the server runs the built server.
+- `bun run build` builds the page, the server and the program `dist/farplug`, and `bun run build:client` builds the client. Run both before `check`, because the host includes the built page and the test of the server runs the built server and client.
 - `bun run check` runs the formatter, type checks, lint rules and unit tests of both parts.
 - `bun run test:e2e` runs the test for this operating system. Linux needs Docker and KVM. macOS needs `uv`, Chrome and `/Applications/usbip.app`. `bun run test:e2e:client` does the same for the client, after `bun run build:client`. It needs the internet. Add `--public` to use a real Cloudflare link.

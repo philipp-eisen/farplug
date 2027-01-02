@@ -1,5 +1,6 @@
 //! Lends USB devices from one computer to another, over an encrypted connection.
 
+pub mod account;
 pub mod borrow;
 pub mod device;
 pub mod helper;
