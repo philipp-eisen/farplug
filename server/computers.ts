@@ -47,7 +47,10 @@ export const Login = Schema.Struct({
 
 const signedText = (code: string): Uint8Array => new TextEncoder().encode(`farplug login ${code}`);
 
-/** Adds a computer, and returns the secret with which it asks for its directory. */
+/**
+ * Adds a computer. It gets the secret with which it asks for its directory, and the name of its
+ * user, so that the person sees when the code was from somebody else.
+ */
 export const logIn = Effect.fnUntraced(function* (login: typeof Login.Type) {
   const sql = yield* Database;
   const signature = yield* Signature.Signature;
@@ -67,20 +70,25 @@ export const logIn = Effect.fnUntraced(function* (login: typeof Login.Type) {
   const token = yield* randomSecret;
   const tokenHash = yield* hashSecret(token);
   // The key proves which computer this is, so it can also move to another user.
-  const [added] = yield* sql
+  const isOpen = sql`secret_hash = ${codeHash} AND expires_at > ${now}`;
+  const [users] = yield* sql
     .batch([
+      sql`
+        SELECT users.id, users.name FROM login_codes JOIN users ON users.id = login_codes.user_id
+        WHERE ${isOpen}
+      `,
       sql`
         INSERT INTO computers (key, user_id, name, token_hash)
         SELECT ${login.key}, user_id, ${login.name}, ${tokenHash} FROM login_codes
-        WHERE secret_hash = ${codeHash} AND expires_at > ${now}
+        WHERE ${isOpen}
         ON CONFLICT (key) DO UPDATE SET
           user_id = excluded.user_id, name = excluded.name, token_hash = excluded.token_hash
-        RETURNING key
       `,
       sql`DELETE FROM login_codes WHERE secret_hash = ${codeHash}`,
     ])
     .pipe(Effect.orDie);
-  return added.length === 0 ? yield* refuse("CodeOver") : token;
+  const user = yield* rowOr(User, Effect.succeed(users), refuse("CodeOver"));
+  return { token, user: user.name };
 });
 
 export const removeComputer = Effect.fnUntraced(function* (user: UserId, key: ComputerKey) {

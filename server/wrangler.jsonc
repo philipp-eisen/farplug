@@ -6,5 +6,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "send_metrics": false,
+  // Only our own messages. The address of an invitation contains its secret.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   "d1_databases": [{ "binding": "DB", "database_name": "farplug", "migrations_dir": "migrations" }],
 }

@@ -24,8 +24,7 @@ CREATE TABLE members (
 
 CREATE INDEX members_by_user ON members (user_id);
 
--- An invitation ends with the membership of the person who made it. So a removed owner cannot use
--- an old link to come back.
+-- Only owners have invitations. So an owner who is removed cannot use an old link to come back.
 CREATE TABLE invitations (
   id TEXT PRIMARY KEY,
   secret_hash TEXT NOT NULL UNIQUE,

@@ -12,13 +12,12 @@ const ATTEMPT_LASTS = Duration.minutes(10);
 
 const COOKIE = { httpOnly: true, path: "/", sameSite: "lax", secure: true } as const;
 
-/** The page after the sign-in. It is always one of ours, so a link cannot send a person away. */
-export const Next = Schema.String.check(
-  Schema.isPattern(/^\/(?:(?:teams|invitations)\/[\w-]+)?$/u),
-);
+/** Only one of our pages, so a link cannot send a person to another place after the sign-in. */
+const ownPage = (next: string | undefined): string =>
+  next !== undefined && /^\/(?:teams|invitations)\/[\w-]+\/?$/iu.test(next) ? next : "/";
 
 const Attempt = Schema.fromJsonString(
-  Schema.Struct({ next: Next, state: Schema.String, verifier: Schema.String }),
+  Schema.Struct({ next: Schema.String, state: Schema.String, verifier: Schema.String }),
 );
 
 const url = Effect.map(
@@ -65,10 +64,16 @@ export const endSession = Effect.gen(function* () {
 export const callback = Effect.map(origin, (own) => `${own}/sign-in/callback`);
 
 /** Sends the browser to GitHub. The cookie makes sure that the same browser comes back. */
-export const startSignIn = Effect.fnUntraced(function* (next: string) {
+export const startSignIn = Effect.fnUntraced(function* (next: string | undefined) {
   const state = yield* randomSecret;
   const verifier = yield* randomSecret;
-  const attempt = yield* Effect.orDie(Schema.encodeEffect(Attempt)({ next, state, verifier }));
+  const attempt = yield* Effect.orDie(
+    Schema.encodeEffect(Attempt)({
+      next: ownPage(next),
+      state,
+      verifier,
+    }),
+  );
   const back = yield* callback;
   const location = yield* signInUrl({ callback: back, state, verifier });
   return yield* HttpServerResponse.setCookie(

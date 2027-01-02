@@ -38,17 +38,6 @@ const hasOtherOwner = Effect.map(
   )`,
 );
 
-/** Nobody has to cancel the invitations of a person who is no longer an owner. */
-const isOpen = Effect.gen(function* () {
-  const sql = yield* Database;
-  const now = yield* Clock.currentTimeMillis;
-  return sql`invitations.expires_at > ${now} AND EXISTS (
-    SELECT 1 FROM members AS inviter
-    WHERE inviter.team_id = invitations.team_id AND inviter.user_id = invitations.created_by
-    AND inviter.role = 'owner'
-  )`;
-});
-
 export const teamsOf = Effect.fnUntraced(function* (user: UserId) {
   const sql = yield* Database;
   return yield* rows(
@@ -75,6 +64,7 @@ export const createTeam = Effect.fnUntraced(function* (user: UserId, name: Name)
 /** What a member sees of a team. */
 export const readTeam = Effect.fnUntraced(function* (user: UserId, id: TeamId) {
   const sql = yield* Database;
+  const now = yield* Clock.currentTimeMillis;
   const team = yield* rowOr(
     Schema.Struct({ name: Schema.String, role: Member.fields.role }),
     sql`
@@ -103,7 +93,7 @@ export const readTeam = Effect.fnUntraced(function* (user: UserId, id: TeamId) {
     Invitation,
     sql`
       SELECT id, expires_at AS "expiresAt" FROM invitations
-      WHERE team_id = ${id} AND ${yield* isOpen} ORDER BY expires_at
+      WHERE team_id = ${id} AND expires_at > ${now} ORDER BY expires_at
     `,
   );
   return { computers, id, invitations, members, name: team.name, role: team.role };
@@ -126,22 +116,29 @@ const explain = Effect.fnUntraced(function* (actor: UserId, team: TeamId, target
   return yield* refuse(isAllowed ? "LastOwner" : "NoAccess");
 });
 
+/** The invitations of an owner end with the role. */
 export const setRole = Effect.fnUntraced(function* (
   actor: UserId,
   team: TeamId,
   change: { readonly role: Role; readonly user: UserId },
 ) {
   const sql = yield* Database;
-  yield* rowOr(
-    RoleRow,
-    sql`
-      UPDATE members SET role = ${change.role}
-      WHERE team_id = ${team} AND user_id = ${change.user} AND ${yield* owns(actor, team)}
-      AND (${change.role} = 'owner' OR role = 'member' OR ${yield* hasOtherOwner})
-      RETURNING role
-    `,
-    explain(actor, team, change.user),
-  );
+  const [changed] = yield* sql
+    .batch([
+      sql`
+        UPDATE members SET role = ${change.role}
+        WHERE team_id = ${team} AND user_id = ${change.user} AND ${yield* owns(actor, team)}
+        AND (${change.role} = 'owner' OR role = 'member' OR ${yield* hasOtherOwner})
+        RETURNING role
+      `,
+      sql`
+        DELETE FROM invitations WHERE team_id = ${team} AND created_by IN (
+          SELECT user_id FROM members WHERE team_id = ${team} AND role = 'member'
+        )
+      `,
+    ])
+    .pipe(Effect.orDie);
+  yield* rowOr(RoleRow, Effect.succeed(changed), explain(actor, team, change.user));
 });
 
 /** Owners remove members, and each member can leave. */
@@ -199,6 +196,7 @@ export const cancelInvitation = Effect.fnUntraced(function* (
 /** What the person who got the link sees before the decision. */
 export const readInvitation = Effect.fnUntraced(function* (user: UserId, secret: string) {
   const sql = yield* Database;
+  const now = yield* Clock.currentTimeMillis;
   const secretHash = yield* hashSecret(secret);
   return yield* rowOr(
     Schema.Struct({
@@ -214,7 +212,7 @@ export const readInvitation = Effect.fnUntraced(function* (user: UserId, secret:
       FROM invitations
       JOIN teams ON teams.id = invitations.team_id
       JOIN users ON users.id = invitations.created_by
-      WHERE invitations.secret_hash = ${secretHash} AND ${yield* isOpen}
+      WHERE invitations.secret_hash = ${secretHash} AND invitations.expires_at > ${now}
     `,
     refuse("InvitationOver"),
   );
@@ -222,8 +220,9 @@ export const readInvitation = Effect.fnUntraced(function* (user: UserId, secret:
 
 export const join = Effect.fnUntraced(function* (user: UserId, secret: string) {
   const sql = yield* Database;
+  const now = yield* Clock.currentTimeMillis;
   const secretHash = yield* hashSecret(secret);
-  const isThisOne = sql`secret_hash = ${secretHash} AND ${yield* isOpen}`;
+  const isThisOne = sql`secret_hash = ${secretHash} AND expires_at > ${now}`;
   const [, used] = yield* sql
     .batch([
       sql`

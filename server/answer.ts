@@ -53,5 +53,5 @@ export const signedIn = <R>(
     }
     const { method } = yield* HttpServerRequest.HttpServerRequest;
     const next = yield* path;
-    return method === "GET" ? html(signIn(next)) : goTo("/");
+    return method === "POST" ? goTo("/") : html(signIn(next));
   }).pipe(inHtml);

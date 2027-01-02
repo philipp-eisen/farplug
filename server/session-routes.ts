@@ -2,15 +2,17 @@ import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerRequest } from "effect/http";
 
 import { goTo, inHtml } from "./answer.ts";
-import { callback, endSession, finishSignIn, Next, startSession, startSignIn } from "./browser.ts";
+import { callback, endSession, finishSignIn, startSession, startSignIn } from "./browser.ts";
 import { accountOf } from "./github.ts";
 import { signIn } from "./users.ts";
+
+const Next = Schema.Struct({ next: Schema.optionalKey(Schema.String) });
 
 export const sessionRoutes = HttpRouter.addAll([
   HttpRouter.route(
     "GET",
     "/sign-in",
-    HttpServerRequest.schemaSearchParams(Schema.Struct({ next: Next })).pipe(
+    HttpServerRequest.schemaSearchParams(Next).pipe(
       Effect.flatMap(({ next }) => startSignIn(next)),
       inHtml,
     ),

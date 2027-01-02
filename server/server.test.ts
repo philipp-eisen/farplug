@@ -28,11 +28,16 @@ const github = async (request: { url: string; headers: Headers; text: () => Prom
   return new Response("unexpected request", { status: 500 });
 };
 
+const logged: Array<string> = [];
+
 const server = new Miniflare(
   convertV4MiniflareOptions({
     bindings: { GITHUB_CLIENT_ID: "farplug", GITHUB_CLIENT_SECRET: "hidden" },
     compatibilityDate: "2026-12-16",
     d1Databases: ["DB"],
+    handleStructuredLogs: ({ message }) => {
+      logged.push(message);
+    },
     modules: true,
     outboundService: github as never,
     scriptPath: "dist/server/worker.js",
@@ -179,9 +184,9 @@ class Computer {
       headers: { "content-type": "application/json" },
       method: "POST",
     });
-    const { error = "", token = "" } = await response.json<Record<string, string>>();
+    const { error = "", token = "", user = "" } = await response.json<Record<string, string>>();
     this.token = token;
-    return { error, status: response.status };
+    return { error, status: response.status, user };
   }
 
   /** The directory with names in place of the identifiers. */
@@ -248,13 +253,10 @@ describe("sign-in", () => {
     expect(answer.location).toBe("/");
   });
 
-  it.each(["https://evil.test/", "//evil.test", String.raw`/\evil.test`])(
+  it.each(["https://evil.test/", "//evil.test", String.raw`/\evil.test`, "/teams/../api"])(
     "does not go to %s",
     async (next) => {
-      const answer = await new Browser().open(
-        `/sign-in?${new URLSearchParams({ next }).toString()}`,
-      );
-      expect(answer.status).toBe(400);
+      expect((await new Browser().signIn("ada", next)).location).toBe("/");
     },
   );
 });
@@ -314,6 +316,8 @@ describe("teams", () => {
     await ada.send(`${bobPath}/role`, { role: "owner" });
     const fromBob = await invite(bob, team);
     await ada.send(`${bobPath}/role`, { role: "member" });
+    expect((await eve.send(fromBob)).status).toBe(410);
+    await ada.send(`${bobPath}/role`, { role: "owner" });
     expect((await eve.send(fromBob)).status).toBe(410);
   });
 
@@ -395,7 +399,11 @@ describe("computers", () => {
 
   it("use a code once", async () => {
     const code = await codeFor(await signedIn("ada"));
-    expect(await new Computer().logIn(code, "studio")).toStrictEqual({ error: "", status: 200 });
+    expect(await new Computer().logIn(code, "studio")).toStrictEqual({
+      error: "",
+      status: 200,
+      user: "ada",
+    });
     expect((await new Computer().logIn(code, "other")).error).toBe("CodeOver");
   });
 
@@ -445,6 +453,34 @@ describe("computers", () => {
 });
 
 describe("protection", () => {
+  it("writes no secret to the log", async () => {
+    const ada = await signedIn("ada");
+    const link = await invite(ada, await createTeam(ada));
+    await new Browser().open(link);
+    await ada.send(link, {}, "https://evil.test");
+    await sql("ALTER TABLE invitations RENAME TO broken");
+    const answer = await ada.open(link);
+    await sql("ALTER TABLE broken RENAME TO invitations");
+    expect(answer.status).toBe(500);
+    await expect.poll(() => logged.join("")).toContain("no such table");
+    expect(logged.join("")).not.toContain(link.replace("/invitations/", ""));
+  });
+
+  it("refuses a large request", async () => {
+    const response = await request("/api/login", {
+      body: JSON.stringify({ code: "x".repeat(20_000) }),
+      method: "POST",
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("answers a check that a page exists", async () => {
+    const ada = await signedIn("ada");
+    expect((await new Browser().open("/", { method: "HEAD" })).status).toBe(200);
+    expect((await ada.open("/", { method: "HEAD" })).status).toBe(200);
+    expect((await ada.open("/nothing", { method: "HEAD" })).status).toBe(404);
+  });
+
   it("refuses a form from another web page", async () => {
     const ada = await signedIn("ada");
     for (const sender of ["https://evil.test", "null"]) {

@@ -16,8 +16,8 @@ export const api = HttpRouter.addAll([
     "/api/login",
     Effect.gen(function* () {
       const login = yield* HttpServerRequest.schemaBodyJson(Login);
-      const secret = yield* logIn(login);
-      return json({ token: secret });
+      const added = yield* logIn(login);
+      return json(added);
     }).pipe(inJson),
   ),
   HttpRouter.route(
