@@ -1,12 +1,9 @@
 //! The computer that has the device.
 
-use std::{io, time::Duration};
+use std::io;
 
 use iroh::{Endpoint, EndpointAddr, endpoint::Connection};
-use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    time::{sleep, timeout},
-};
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     device::Device,
@@ -15,15 +12,12 @@ use crate::{
     wire::{self, Answer, Loan, Offer},
 };
 
-const CONNECT_WITHIN: Duration = Duration::from_secs(20);
-const TRY_AGAIN_AFTER: Duration = Duration::from_secs(1);
-
 /// Gives the device again and again, once for each time that it connects.
-pub trait Source {
-    type Stream: AsyncRead + AsyncWrite + Unpin;
+pub trait Source: Send {
+    type Stream: AsyncRead + AsyncWrite + Unpin + Send;
 
     /// Waits for the device. It fails when the source has ended and gives no more devices.
-    fn next(&mut self) -> impl Future<Output = io::Result<(Device, Self::Stream)>>;
+    fn next(&mut self) -> impl Future<Output = io::Result<(Device, Self::Stream)>> + Send;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,51 +46,36 @@ pub async fn lend(
     source: &mut impl Source,
     tell: impl Fn(Event),
 ) -> Result<(), Error> {
-    let mut loan = connect(endpoint, borrower.clone(), &secret).await?;
+    let greet = || async {
+        let connection =
+            endpoint.connect(borrower.clone(), wire::PROTOCOL).await.map_err(io::Error::other)?;
+        let (mut output, mut input) = connection.open_bi().await?;
+        wire::write_message(&mut output, &Offer { secret: secret.clone() }).await?;
+        let answer: Answer = wire::read_message(&mut input).await?;
+        Ok(answer.map(|()| Loan(connection)))
+    };
+    let mut loan = wire::connect(greet).await.ok_or(Error::NoAnswer)??;
     loop {
         tell(Event::Connected);
-        serve(&loan.0, source, &tell).await?;
+        serve(&loan.0, source, &tell).await.map_err(Error::NoDevice)?;
         if loan.0.close_reason().is_some_and(|reason| wire::is_finished(&reason)) {
             return Ok(());
         }
         tell(Event::ConnectionLost);
-        let again = async {
-            loop {
-                match connect(endpoint, borrower.clone(), &secret).await {
-                    Err(Error::NoAnswer) => sleep(TRY_AGAIN_AFTER).await,
-                    result => break result,
-                }
-            }
-        };
-        loan = timeout(wire::RETURN_WITHIN, again).await.unwrap_or(Err(Error::NoAnswer))?;
+        loan = wire::connect_again(greet).await.ok_or(Error::NoAnswer)??;
     }
 }
 
-async fn connect(endpoint: &Endpoint, borrower: EndpointAddr, secret: &Secret) -> Result<Loan, Error> {
-    let greet = async {
-        let connection = endpoint.connect(borrower, wire::PROTOCOL).await.map_err(io::Error::other)?;
-        let (mut output, mut input) = connection.open_bi().await?;
-        wire::write_message(&mut output, &Offer { secret: secret.clone() }).await?;
-        let answer: Answer = wire::read_message(&mut input).await?;
-        io::Result::Ok((connection, answer))
-    };
-    let Ok(Ok((connection, answer))) = timeout(CONNECT_WITHIN, greet).await else {
-        return Err(Error::NoAnswer);
-    };
-    answer?;
-    Ok(Loan(connection))
-}
-
-/// Serves until the connection ends.
-async fn serve(
+/// Serves until the connection ends. It fails when the source has ended.
+pub(crate) async fn serve(
     connection: &Connection,
     source: &mut impl Source,
     tell: &impl Fn(Event),
-) -> Result<(), Error> {
+) -> io::Result<()> {
     loop {
         let (device, stream) = tokio::select! {
             _ = connection.closed() => return Ok(()),
-            next = source.next() => next.map_err(Error::NoDevice)?,
+            next = source.next() => next?,
         };
         let Ok((mut output, input)) = connection.open_bi().await else { return Ok(()) };
         if wire::write_message(&mut output, &device).await.is_err() {

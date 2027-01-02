@@ -39,9 +39,18 @@ pub struct Device {
     pub id: u32,
 }
 
+impl Device {
+    /// People name a device by its name, or by its type as `VENDOR:PRODUCT`.
+    #[must_use]
+    pub fn is_called(&self, text: &str) -> bool {
+        self.name.0.eq_ignore_ascii_case(text)
+            || format!("{:04x}:{:04x}", self.vendor, self.product).eq_ignore_ascii_case(text)
+    }
+}
+
 impl fmt::Display for Device {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{} ({:04x}:{:04x})", self.name.0, self.vendor, self.product)
+        write!(f, "{} ({:04x}:{:04x})", self.name, self.vendor, self.product)
     }
 }
 
@@ -49,6 +58,12 @@ impl fmt::Display for Device {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "String")]
 pub struct Name(String);
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 impl From<String> for Name {
     fn from(text: String) -> Self {

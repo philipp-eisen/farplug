@@ -34,7 +34,12 @@ const BUS_ID: &str = "1-1";
 pub struct SystemPorts(());
 
 impl SystemPorts {
+    /// There is nothing to prepare, because `usbip.app` has its own service.
     pub fn prepare() -> io::Result<Self> {
+        Self::open()
+    }
+
+    pub fn open() -> io::Result<Self> {
         if !Path::new(CLIENT).exists() {
             return Err(io::Error::other("Install /Applications/usbip.app first."));
         }
