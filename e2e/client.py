@@ -9,6 +9,7 @@ runs in a virtual machine, because it changes the kernel. On macOS another helpe
 the device.
 """
 
+import collections
 import os
 import pathlib
 import queue
@@ -62,16 +63,17 @@ class Client:
     def __init__(self, *arguments: str, **environment: str) -> None:
         """Starts the client. Its log appears only after a failure, because it is long."""
         self.name = arguments[0]
-        self.log = tempfile.TemporaryFile("w+")
+        self.log: collections.deque[str] = collections.deque(maxlen=200)
         self.lines: queue.Queue[str] = queue.Queue()
         self.process = subprocess.Popen(
             [CLIENT, *arguments],
             env={**os.environ, "RUST_LOG": "iroh=debug", **environment},
             stdout=subprocess.PIPE,
-            stderr=self.log,
+            stderr=subprocess.PIPE,
             text=True,
         )
         threading.Thread(target=self.read, daemon=True).start()
+        threading.Thread(target=self.log.extend, args=(self.process.stderr,), daemon=True).start()
 
     def read(self) -> None:
         """Shows each line."""
@@ -81,8 +83,7 @@ class Client:
 
     def show_log(self) -> None:
         """Shows the errors, and what the client logged before them."""
-        self.log.seek(0)
-        print(f"The log of {self.name}:", *self.log.read().splitlines()[-200:], sep="\n", flush=True)
+        print(f"The log of {self.name}:", "".join(self.log), sep="\n", flush=True)
 
     def wait_for_line(self, text: str) -> str:
         """Waits until the client prints this."""
