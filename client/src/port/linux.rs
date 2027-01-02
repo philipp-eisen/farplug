@@ -21,14 +21,20 @@ impl SystemPorts {
     /// Only an administrator can load the driver and use its ports. This gives the ports to the
     /// current user until the next restart.
     pub fn prepare() -> io::Result<Self> {
-        let attach = Path::new(VHCI).join("attach");
-        if fs::OpenOptions::new().write(true).open(&attach).is_err() {
+        Self::open().or_else(|_| {
+            let attach = Path::new(VHCI).join("attach");
             eprintln!("Administrator rights are necessary to turn on the virtual USB ports.");
             let script = format!("modprobe vhci-hcd && chown \"$SUDO_UID\" {}", attach.display());
             if !Command::new("sudo").args(["sh", "-c", &script]).status()?.success() {
                 return Err(io::Error::other("The virtual USB ports did not turn on."));
             }
-        }
+            Self::open()
+        })
+    }
+
+    /// Gives the ports if they are ready.
+    pub fn open() -> io::Result<Self> {
+        fs::OpenOptions::new().write(true).open(Path::new(VHCI).join("attach"))?;
         Ok(Self(()))
     }
 }

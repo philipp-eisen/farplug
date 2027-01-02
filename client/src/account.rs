@@ -54,10 +54,10 @@ struct LoggedIn {
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
-pub struct UserId(String);
+pub struct UserId(pub String);
 
-#[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
-pub struct TeamId(String);
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TeamId(pub String);
 
 #[derive(Deserialize)]
 pub struct User {
@@ -106,11 +106,25 @@ impl Directory {
     /// The names of the teams that this user and the other user have in common.
     #[must_use]
     pub fn teams_with(&self, user: &UserId) -> Vec<&str> {
-        let is_member = |team: &Team| {
-            self.members.iter().any(|member| member.team_id == team.id && member.user_id == *user)
-        };
-        self.teams.iter().filter(|team| is_member(team)).map(|team| team.name.as_str()).collect()
+        let teams = self.teams.iter().filter(|team| self.is_member(user, &team.id));
+        teams.map(|team| team.name.as_str()).collect()
     }
+
+    #[must_use]
+    pub fn is_member(&self, user: &UserId, team: &TeamId) -> bool {
+        self.members.iter().any(|member| member.team_id == *team && member.user_id == *user)
+    }
+
+    #[must_use]
+    pub fn computer(&self, key: EndpointId) -> Option<&Computer> {
+        self.computers.iter().find(|computer| computer.key == key)
+    }
+}
+
+/// The directory that only this user can open, after the login.
+pub(crate) fn config_directory() -> io::Result<PathBuf> {
+    let home = env::home_dir().ok_or_else(|| io::Error::other("there is no home directory"))?;
+    Ok(home.join(".config/farplug"))
 }
 
 /// The code as the server knows it, without the lines between its groups.
@@ -141,8 +155,7 @@ pub async fn log_in(server: Url, code: &str, name: &str) -> Result<String, Error
 
 impl Account {
     fn path() -> io::Result<PathBuf> {
-        let home = env::home_dir().ok_or_else(|| io::Error::other("there is no home directory"))?;
-        Ok(home.join(".config/farplug/account.json"))
+        Ok(config_directory()?.join("account.json"))
     }
 
     pub fn load() -> Result<Self, Error> {
@@ -162,6 +175,12 @@ impl Account {
         file.write_all(&serde_json::to_vec_pretty(self)?)?;
         file.persist(path)?;
         Ok(())
+    }
+
+    /// The identity of this computer in the connections to others.
+    #[must_use]
+    pub fn key(&self) -> &SecretKey {
+        &self.key
     }
 
     pub async fn directory(&self) -> Result<Directory, Error> {

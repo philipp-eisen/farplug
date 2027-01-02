@@ -4,12 +4,17 @@
 # ///
 """Lends a simulated USB device from one client to another on the same computer, and uses it.
 
+Then it shares the device between two computers of one user. Each one is only a home directory here.
+
 On Linux the kernel simulates the device, and the helper of the client takes it from there. This
 runs in a virtual machine, because it changes the kernel. On macOS another helper simulates
 the device.
 """
 
 import collections
+import contextlib
+import http.server
+import json
 import os
 import pathlib
 import queue
@@ -18,6 +23,8 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from typing import ClassVar
 
 import usb.core
 
@@ -102,55 +109,187 @@ def use(first_seen: float) -> None:
     check_device(device)
 
 
-def main() -> None:
-    """Lends the device, disconnects and connects it, and stops the loan."""
-    if IS_LINUX:
-        modprobe("vhci-hcd")
-        modprobe("dummy_hcd")
-        modprobe("g_zero", "loopdefault=1")
+class Server(http.server.BaseHTTPRequestHandler):
+    """Takes the place of the control plane. All computers that log in belong to the same user."""
+
+    computers: ClassVar[dict[str, str]] = {}
+
+    def do_POST(self) -> None:
+        """Adds a computer."""
+        login = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.computers[login["key"]] = login["name"]
+        self.reply({"token": "token", "user": "anna"})
+
+    def do_GET(self) -> None:
+        """Gives the directory."""
+        computers = [
+            {"key": key, "name": name, "userId": "1"} for key, name in self.computers.items()
+        ]
+        users = [{"id": "1", "name": "anna"}]
+        self.reply(
+            {"computers": computers, "members": [], "teams": [], "userId": "1", "users": users}
+        )
+
+    def reply(self, answer: object) -> None:
+        """Sends JSON."""
+        body = json.dumps(answer).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_: object) -> None:
+        """Keeps the output short."""
+
+
+class Clients:
+    """Starts clients with the simulated device, and stops them at the end."""
+
+    def __init__(self, directory: pathlib.Path) -> None:
+        """Starts nothing yet."""
+        self.directory = directory
+        self.running: list[Client] = []
+
+    def start(self, *arguments: str, home: str = "") -> Client:
+        """Starts a client with its own home directory."""
+        (self.directory / home).mkdir(exist_ok=True)
+        environment = {"HOME": str(self.directory / home), "UNPLUG": str(self.directory / "unplug")}
+        client = Client(*arguments, **environment)
+        self.running.append(client)
+        return client
+
+    def unplug(self) -> None:
+        """Disconnects the original device. On macOS it returns after a moment."""
+        if IS_LINUX:
+            modprobe("-r", "g_zero")
+        else:
+            (self.directory / "unplug").touch()
+
+    def plug(self) -> None:
+        """Connects the original device again."""
+        if IS_LINUX:
+            modprobe("g_zero", "loopdefault=1")
+
+
+@contextlib.contextmanager
+def clients() -> Iterator[Clients]:
+    """Shows what happened if the test fails, and always stops the clients."""
     with tempfile.TemporaryDirectory() as directory:
-        unplug = pathlib.Path(directory) / "unplug"
-        clients = [Client("request")]
-        borrower = clients[0]
+        started = Clients(pathlib.Path(directory))
         try:
-            code = borrower.wait_for_line("farplug lend").split()[-1]
-            started = time.monotonic()
-            device = (
-                [f"{VENDOR:04x}:{PRODUCT:04x}"]
-                if IS_LINUX
-                else ["--helper", str(HERE / "simulated_helper.py")]
-            )
-            lender = Client("lend", code, *device, UNPLUG=str(unplug))
-            clients.append(lender)
-            use(started)
-            old = lent_device()
-            if IS_LINUX:
-                modprobe("-r", "g_zero")
-            else:
-                unplug.touch()
-            borrower.wait_for_line("disconnected")
-            if IS_LINUX:
-                modprobe("g_zero", "loopdefault=1")
-            # Its number is new, also if the old device never seemed to be away.
-            wait_for("the old device is gone", lambda: is_other(lent_device(), old))
-            use(time.monotonic())
-            lender.process.terminate()
-            borrower.wait_for_line("stopped the loan")
-            wait_for("the device disappears", lambda: None if lent_device() else True)
-            assert borrower.process.wait(10) == 0
-            if IS_LINUX:
-                wait_for("the lender has its device again", is_returned)
-            print("PASSED", flush=True)
+            yield started
         except BaseException:
-            for client in clients:
+            for client in started.running:
                 client.show_log()
             if IS_LINUX:
                 messages = subprocess.run(["dmesg"], capture_output=True, text=True, check=True)
                 print(*messages.stdout.splitlines()[-60:], sep="\n", flush=True)
             raise
         finally:
-            for client in clients:
+            for client in started.running:
                 client.process.kill()
+
+
+TYPE = f"{VENDOR:04x}:{PRODUCT:04x}"
+DEVICE = [TYPE] if IS_LINUX else ["--helper", str(HERE / "simulated_helper.py")]
+
+
+def use_again(started: Clients, borrower: Client) -> None:
+    """Uses the device, disconnects and connects it, and uses it again."""
+    use(time.monotonic())
+    old = lent_device()
+    started.unplug()
+    borrower.wait_for_line("disconnected")
+    started.plug()
+    # Its number is new, also if the old device never seemed to be away.
+    wait_for("the old device is gone", lambda: is_other(lent_device(), old))
+    use(time.monotonic())
+
+
+def wait_for_return() -> None:
+    """Waits until only the lender has the device."""
+    wait_for("the device disappears", lambda: None if lent_device() else True)
+
+
+def lend_with_code() -> None:
+    """Lends the device, and stops the loan."""
+    with clients() as started:
+        borrower = started.start("request")
+        code = borrower.wait_for_line("farplug lend").split()[-1]
+        lender = started.start("lend", code, *DEVICE)
+        use_again(started, borrower)
+        lender.process.terminate()
+        borrower.wait_for_line("stopped the loan")
+        wait_for_return()
+        assert borrower.process.wait(10) == 0
+        if IS_LINUX:
+            wait_for("the lender has its device again", is_returned)
+
+
+def share_with_own_computer() -> None:
+    """Shares the device. The other computer uses it three times."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}"
+    with clients() as started:
+        for home in ("studio", "laptop"):
+            login = started.start("login", "ABCD", "--name", home, "--server", address, home=home)
+            login.wait_for_line("account of anna")
+        services = {home: started.start("service", home=home) for home in ("studio", "laptop")}
+        for service in services.values():
+            service.wait_for_line("The service runs")
+        share = started.start("share", *DEVICE, home="studio")
+        share.wait_for_line("shared")
+
+        def is_listed(state: str) -> bool | None:
+            environment = {**os.environ, "HOME": str(started.directory / "laptop")}
+            command = [CLIENT, "devices"]
+            devices = subprocess.run(
+                command, env=environment, capture_output=True, text=True, check=True
+            )
+            print(devices.stdout, flush=True)
+            return True if state in devices.stdout else None
+
+        wait_for("the laptop sees the device", lambda: is_listed("free"))
+        borrower = started.start("connect", TYPE, home="laptop")
+        use_again(started, borrower)
+        assert is_listed("used by laptop")
+        borrower.process.terminate()
+        share.wait_for_line("returned the device")
+        wait_for_return()
+
+        borrower = started.start("connect", TYPE, "--from", "studio", home="laptop")
+        use(time.monotonic())
+        share.process.terminate()
+        borrower.wait_for_line("ended the loan")
+        wait_for_return()
+        assert borrower.process.wait(10) == 0
+        if IS_LINUX:
+            wait_for("the studio has its device again", is_returned)
+
+        share = started.start("share", *DEVICE, home="studio")
+        share.wait_for_line("shared")
+        borrower = started.start("connect", TYPE, home="laptop")
+        use(time.monotonic())
+        # The laptop learns immediately that the loan is over, and does not try to continue it.
+        services["studio"].process.terminate()
+        borrower.wait_for_line("ended the loan")
+        wait_for_return()
+        assert borrower.process.wait(10) == 0
+        assert share.process.wait(10) == 1
+        services["laptop"].process.terminate()
+        assert services["laptop"].process.wait(10) == 0
+
+
+def main() -> None:
+    """Runs both tests."""
+    if IS_LINUX:
+        modprobe("vhci-hcd")
+        modprobe("dummy_hcd")
+        modprobe("g_zero", "loopdefault=1")
+    lend_with_code()
+    share_with_own_computer()
+    print("PASSED", flush=True)
 
 
 main()

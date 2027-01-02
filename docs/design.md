@@ -1,6 +1,6 @@
 # Design: USB devices for a team
 
-Status: in work. `client/` has `request` and `lend` between two computers. macOS and Linux can lend and receive. `server/` is the control plane with sign-in, teams, invitations and computers. `farplug login` adds a computer, and `farplug list` shows the computers that it can share with. The service, the relay and the app do not exist yet.
+Status: in work. `client/` has `request` and `lend` between two computers. macOS and Linux can lend and receive. `server/` is the control plane with sign-in, teams, invitations and computers. `farplug login` adds a computer. With `farplug service`, the computers of a user and of a team share devices with `share`, `devices` and `connect`. The approval of a new computer by another one, the start of the service with the computer, our relay and the app do not exist yet.
 
 People install a client on their computers and sign in. Each computer can share its USB devices with the other computers of the same user and of the teams of this user, and a shared device looks like a local one there. A person who has no client can lend a device one time, through a link. This is today's feature.
 
@@ -8,13 +8,16 @@ People install a client on their computers and sign in. Each computer can share 
 
 ```
 $ farplug login ABCD-EFGH-JKMN       # adds this computer, with the code from the web page
-$ farplug share "iPhone"             # your own computers can now use it
-$ farplug share "iPhone" --team Lab  # all members can use it
-$ farplug list
-COMPUTER   DEVICE            STATE
-studio     iPhone            free
-lab        J-Link            used by sam
-$ farplug connect "iPhone"           # the device is now local
+$ farplug computers                  # all computers that can share with this one
+$ farplug service                    # runs in the background later
+$ farplug share                      # your own computers can now use the iPhone of this computer
+$ farplug share --team Lab           # all members can use it too
+$ farplug devices
+COMPUTER   USER   DEVICE               STATE
+studio     anna   iPhone (05ac:12a8)   free
+lab        sam    J-Link (1366:0105)   used by laptop
+$ farplug connect iPhone             # a device of your own computer is now local
+$ farplug connect J-Link --from sam/lab
 $ farplug request                    # prints a link for one loan, needs no account on the other side
 ```
 
@@ -38,23 +41,13 @@ We write all parts of the product ourselves. The code of similar projects is onl
 | Request    | A link for one loan to the computer that made it                                                  | Works once and expires. It gives no access to a team                                                                 |
 
 ```rust
-enum Audience { Nobody, MyComputers, Team(TeamId) }
+/// A device that nobody can use is not shared.
+enum Audience { MyComputers, Team(TeamId) }
 
-enum DeviceState {
-    Free,
-    Lent(Loan),
-    /// The connection or the cable is gone. The same loan can continue until the time is over.
-    Interrupted { loan: Loan, until: Instant },
-}
-
-struct Loan { id: LoanId, borrower: ComputerId, permission: Permission }
-
-/// Why the borrower can have the device. The lender checks it, also while the loan lasts.
-enum Permission { SameUser, Member(TeamId), ChosenForRequest }
-
-/// Why the borrower trusts the device. The borrower checks it.
-enum Source { Shared, Request(RequestId) }
+enum State { Free, UsedBy(Computer) }
 ```
+
+A share lasts as long as the command `farplug share` runs, and a loan as long as `farplug connect` runs. After a lost connection, the borrower connects again and replaces its old connection. If the lender notices the loss first, the device is free, and another computer can take it.
 
 An iPhone disconnects and returns with another configuration when a Mac starts to use it. The loan continues if the serial number is the same, but the receiving computer sees an unplugged and a new device. The same happens after a lost connection, because USB/IP cannot continue a transfer.
 
@@ -69,7 +62,7 @@ An iPhone disconnects and returns with another configuration when a Mac starts t
 
 **Core.** A Rust library with all rules above and the USB/IP protocol. It gives a snapshot of its state and accepts commands. It has no user interface.
 
-**Service.** The core in a background process with the rights of the user. The app and the command line are small programs that show the snapshot and send commands on a local socket, which only this user can open. So a new native client needs no USB or network code.
+**Service.** The core in a background process with the rights of the user. Only this process uses the key of the computer, because iroh accepts one connection for each key. The app and the command line are small programs that show the snapshot and send commands on a local socket, which only this user can open. So a new native client needs no USB or network code.
 
 **Helper.** A small program with administrator rights and only two functions: take one device and give its USB/IP stream, and make one virtual device from such a stream. It has no network access. On macOS it accepts only programs with our signature.
 
@@ -91,9 +84,14 @@ iroh expects the relay and the address service under one hostname, but Cloudflar
 - **A new computer needs the approval of a computer that the user already has.** That computer signs the new key, and all others check the signature. So an attacker who controls the control plane cannot get a device that is shared with "my computers". A user who loses all computers starts again with a new first one, and must share the devices again.
 - **For devices that are shared with a team, people must trust the control plane.** An attacker who controls it can add a member. Signatures of the owners can close this later, as Tailscale does with Tailnet Lock.
 - **A removed member loses access when the lender gets the new list.** Each computer asks every 30 seconds. After one hour without an answer, it accepts only computers of the same user.
-- **People must trust the person who lends them a device.** A USB device can attack the computer that uses it, for example as a hidden keyboard. Nothing connects without a command on the receiving computer, which shows the kind of the device first. This is a warning and not a protection, because a changed client can give false information.
+- **People must trust the person who lends them a device.** A USB device can attack the computer that uses it, for example as a hidden keyboard. Nothing connects without a command on the receiving computer. This command must name the other person, because anybody can give a device the name of yours. This is a warning and not a protection, because a changed client can give false information.
 - **A person who lends through the web page must trust our web server**, because it sends the code of the page. The page is separate from the control plane, so an attack on one does not open the other.
 - **A request secret works once.** The first computer that proves it gets the loan. After that, only the identity of that computer can continue the loan.
+
+Known gaps of the client:
+
+- A computer that knows the public key of a lender can open connections again and again, and so keep others from asking for a device.
+- If the service crashes while the helper waits for a device, the helper stays and uses the next one for a moment.
 
 ## Measurements
 
@@ -150,6 +148,6 @@ Each step is useful alone.
 
 1. **Test the risks** on two different networks: a direct connection, iroh in the browser, and a signed and notarized helper. Ask Apple for the permission now, because the answer can take long. If Apple refuses, a Mac can lend devices but not receive them. Measure the relay on Cloudflare's network.
 2. **Core, helper and command line for macOS and Linux**, with `request` and `lend` between two installed clients. No accounts. If two computers cannot connect directly, they use a relay with a fixed token and a data limit. It replaces the trial program for iPhones.
-3. **Control plane** with sign-in, teams, invitations, computers and `login` (done), then `share`, `connect` and `list` with devices.
+3. **Control plane** with sign-in, teams, invitations, computers and `login` (done), `share`, `devices` and `connect` (done). Then the approval of a new computer, the start of the service with the computer, and our relay.
 4. **macOS app**, signed and notarized.
 5. **Request page on our own address**, for people without a client. Then delete `cloudflared` and the Blood host. Until then, the released version continues to work.

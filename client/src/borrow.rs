@@ -1,15 +1,12 @@
 //! The computer that uses a device.
 
-use std::{
-    io,
-    pin::Pin,
-    time::{Duration, Instant},
-};
+use std::{io, pin::Pin, time::Instant};
 
 use iroh::{
     Endpoint,
-    endpoint::{Connection, Incoming, RecvStream, SendStream},
+    endpoint::{RecvStream, SendStream},
 };
+use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     task::JoinSet,
@@ -19,13 +16,9 @@ use tokio::{
 use crate::{
     device::Device,
     relay::relay,
-    request::{Refusal, Request, VALID_FOR},
-    wire::{self, Answer, Loan, Offer},
+    request::{Request, VALID_FOR},
+    wire::{self, Answer, GREET_WITHIN, Loan, MAX_GREETINGS, Offer, Visitor},
 };
-
-const GREET_WITHIN: Duration = Duration::from_secs(5);
-/// Strangers can connect too, and they must not keep the lender out for long.
-const MAX_GREETINGS: usize = 32;
 
 /// Makes virtual USB ports. The tests have one without an operating system.
 pub trait Ports: Clone + Send + Sync + 'static {
@@ -35,7 +28,7 @@ pub trait Ports: Clone + Send + Sync + 'static {
     fn attach(&self, device: &Device) -> impl Future<Output = io::Result<Self::Stream>> + Send;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     LenderConnected,
     LenderLost,
@@ -74,7 +67,7 @@ pub async fn borrow(
             },
             incoming = endpoint.accept(), if greetings.len() < MAX_GREETINGS => match incoming {
                 Some(incoming) => {
-                    greetings.spawn(timeout(GREET_WITHIN, read_offer(incoming)));
+                    greetings.spawn(timeout(GREET_WITHIN, Visitor::greet::<Offer>(incoming)));
                 }
                 None => return End::Lost,
             },
@@ -87,7 +80,7 @@ pub async fn borrow(
                         state = State::Serving(Box::pin(serve(visitor, ports.clone(), tell.clone())));
                     }
                     Err(refusal) => {
-                        tokio::spawn(timeout(GREET_WITHIN, refuse(visitor, refusal)));
+                        tokio::spawn(visitor.dismiss(Answer::Err(refusal)));
                     }
                 }
             }
@@ -112,42 +105,25 @@ impl State {
     }
 }
 
-/// A computer that connected and waits for an answer.
-struct Visitor {
-    connection: Connection,
-    output: SendStream,
-}
-
-impl Visitor {
-    async fn answer(&mut self, answer: Answer) -> io::Result<()> {
-        wire::write_message(&mut self.output, &answer).await?;
-        self.output.finish().map_err(io::Error::other)
-    }
-}
-
-async fn read_offer(incoming: Incoming) -> io::Result<(Offer, Visitor)> {
-    let connection = incoming.await.map_err(io::Error::other)?;
-    let (output, mut input) = connection.accept_bi().await?;
-    Ok((wire::read_message(&mut input).await?, Visitor { connection, output }))
-}
-
-async fn refuse(mut visitor: Visitor, refusal: Refusal) -> io::Result<()> {
-    visitor.answer(Err(refusal)).await?;
-    // The lender closes the connection after it has the answer.
-    visitor.connection.closed().await;
-    Ok(())
-}
-
 async fn serve(
     mut visitor: Visitor,
     ports: impl Ports,
     tell: impl Fn(Event) + Clone + Send + 'static,
 ) -> End {
-    let answered = visitor.answer(Ok(())).await;
+    let answered = visitor.answer(&Answer::Ok(())).await;
     let loan = Loan(visitor.connection);
     if answered.is_err() {
         return End::Lost;
     }
+    use_devices(&loan, ports, tell).await
+}
+
+/// Uses each device that the lender connects, until the connection ends.
+pub(crate) async fn use_devices(
+    loan: &Loan,
+    ports: impl Ports,
+    tell: impl Fn(Event) + Clone + Send + 'static,
+) -> End {
     let mut devices = JoinSet::new();
     let reason = loop {
         match loan.0.accept_bi().await {
