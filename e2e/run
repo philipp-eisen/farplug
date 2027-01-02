@@ -10,9 +10,11 @@ if [ "$(uname)" = Darwin ]; then
   if [ "$test" = darwin ]; then test=macos; fi
   exec uv run --script "e2e/$test.py" "$@"
 fi
+# Without `net.ifnames=0`, the system can rename the network card before the virtual machine asks for an
+# address, and then the test has no network.
 volumes=""
 if [ "${1:-}" = --public ]; then volumes="--volume $(mise which cloudflared):/usr/local/bin/cloudflared:ro"; fi
 docker build --quiet --tag yoinkport-e2e e2e > /dev/null
 exec docker run --rm --device /dev/kvm --tmpfs /tmp:exec --volume "$PWD:/work:ro" $volumes yoinkport-e2e \
   sh -c 'exec vng --run /usr/lib/modules/*/vmlinuz --rw --force-9p --disable-microvm --memory 3G \
-    --cpus 4 --user root --network user --exec "python3 /work/e2e/$*"' sh "$test.py" "$@"
+    --cpus 4 --user root --network user --append net.ifnames=0 --exec "python3 /work/e2e/$*"' sh "$test.py" "$@"
