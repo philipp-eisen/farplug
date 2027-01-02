@@ -173,7 +173,7 @@ class Computer {
   }
 
   async logIn(shown: string, name: string, signer: Computer = this) {
-    const code = shown.replaceAll("-", "");
+    const code = shown.replaceAll(/[ -]/gu, "");
     const response = await request("/api/login", {
       body: JSON.stringify({
         code: shown,
@@ -467,11 +467,10 @@ describe("protection", () => {
   });
 
   it("refuses a large request", async () => {
-    const response = await request("/api/login", {
-      body: JSON.stringify({ code: "x".repeat(20_000) }),
-      method: "POST",
-    });
-    expect(response.status).toBe(400);
+    const code = await codeFor(await signedIn("ada"));
+    const padded = code + " ".repeat(20_000);
+    expect((await new Computer().logIn(padded, "studio")).status).toBe(400);
+    expect((await new Computer().logIn(`${code} `, "studio")).status).toBe(200);
   });
 
   it("answers a check that a page exists", async () => {
