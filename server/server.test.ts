@@ -480,22 +480,22 @@ describe("the client", () => {
     await teamOf(ada, bob);
     await addComputer(bob, "lab");
     const { account, run } = await install();
-    expect(await run("list")).toContain("Run farplug login");
+    expect(await run("computers")).toContain("Run farplug login");
 
     const code = await codeFor(ada);
     expect(await run("login", code.toLowerCase(), "--name", "studio")).toBe(
       "This computer is now in the account of ada.\n",
     );
     expect((await stat(account)).mode % 0o1000).toBe(0o600);
-    expect(await run("list")).toBe(
+    expect(await run("computers")).toBe(
       "COMPUTER   USER   TEAM\nlab        bob    Lab\nstudio     ada\n",
     );
     expect(await run("login", code)).toContain("This code is wrong, too old or already used");
 
     await run("login", await codeFor(ada), "--name", "desk");
-    expect(await run("list")).not.toContain("studio");
+    expect(await run("computers")).not.toContain("studio");
     expect(await run("logout")).toContain("no longer in your account");
-    expect(await run("list")).toContain("Run farplug login");
+    expect(await run("computers")).toContain("Run farplug login");
     expect((await ada.open("/")).text).toContain("You have no computers yet");
   });
 
@@ -508,7 +508,7 @@ describe("the client", () => {
       (await ada.open("/")).text,
     );
     await ada.send(remove);
-    expect(await run("list")).toContain("Run farplug login");
+    expect(await run("computers")).toContain("Run farplug login");
     expect(await run("login", await codeFor(ada))).toContain("account of ada");
   });
 

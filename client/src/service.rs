@@ -74,6 +74,8 @@ pub enum Error {
     Running,
     #[error("The service does not run. Start it with farplug service.")]
     Stopped,
+    #[error("{0}")]
+    Refused(String),
     #[error("There is no network connection.")]
     Network(#[source] io::Error),
     #[error("The socket of the service does not work.")]
@@ -89,6 +91,16 @@ pub async fn send(command: &Command) -> Result<UnixStream, Error> {
     let mut stream = UnixStream::connect(socket()?).await.map_err(|_| Error::Stopped)?;
     wire::write_message(&mut stream, command).await?;
     Ok(stream)
+}
+
+/// The next reply to a command, or nothing when it is done.
+pub async fn next_reply(stream: &mut UnixStream) -> Result<Option<Reply>, Error> {
+    match wire::read_message(stream).await {
+        Ok(Reply::Problem(problem)) => Err(Error::Refused(problem)),
+        Ok(reply) => Ok(Some(reply)),
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 async fn listen() -> Result<UnixListener, Error> {
