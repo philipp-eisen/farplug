@@ -9,6 +9,7 @@ import type { Effect } from "effect";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 
 import type { readDirectory } from "./computers.ts";
+import type { Relay } from "./relay.ts";
 
 type Directory = Effect.Success<ReturnType<typeof readDirectory>>;
 
@@ -539,6 +540,37 @@ describe("the relay", () => {
     await isClosed(old);
     visitor.send(4, ...bytesOf(studio.key), 0, 1);
     expect(await home.next()).toStrictEqual([6, ...bytesOf(laptop.key), 0, 1]);
+  });
+
+  it("still knows the newest connection after a sleep", async () => {
+    const ada = await signedIn("ada");
+    const [studio, laptop] = [await addComputer(ada, "studio"), await addComputer(ada, "laptop")];
+    const visitor = await visit(studio, laptop);
+    // The relay keeps connections in no certain order, so one try could pass by accident.
+    const homes = [
+      await visit(studio, studio),
+      await visit(studio, studio),
+      await visit(studio, studio),
+    ];
+    await server.unsafeEvictDurableObject("", "Relay", { name: studio.key });
+    visitor.send(4, ...bytesOf(studio.key), 0, 1);
+    expect(await homes.at(-1)?.next()).toStrictEqual([6, ...bytesOf(laptop.key), 0, 1]);
+  });
+
+  it("closes the connection of a computer that lost its access", async () => {
+    const [ada, bob] = [await signedIn("ada"), await signedIn("bob")];
+    await teamOf(ada, bob);
+    const [studio, lab] = [await addComputer(ada, "studio"), await addComputer(bob, "lab")];
+    const home = await visit(studio, studio);
+    const visitor = await visit(studio, lab);
+    const relays = await server.getDurableObjectNamespace("RELAY");
+    const relay = relays.get(relays.idFromName(studio.key)) as unknown as Relay;
+    await relay.check();
+    expect(visitor.isClosed).toBe(false);
+    await sql("DELETE FROM teams");
+    await relay.check();
+    await isClosed(visitor);
+    expect(home.isClosed).toBe(false);
   });
 
   it("refuses computers that share nothing with the owner", async () => {

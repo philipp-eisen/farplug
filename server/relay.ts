@@ -31,6 +31,8 @@ const SIGNATURE_AT = 1 + KEY_LENGTH + 1;
 const ANSWER_LENGTH = SIGNATURE_AT + SIGNATURE_LENGTH;
 
 const ANSWER_WITHIN = 10_000;
+/** A computer can lose its access while it is connected. */
+const CHECK_EVERY = 300_000;
 /** Everybody can connect, but only computers that share devices with the owner can stay. */
 const MAX_UNKNOWN = 32;
 
@@ -45,6 +47,8 @@ interface Unknown {
 
 interface Known {
   readonly key: string;
+  /** When the computer proved its key. */
+  readonly since: number;
 }
 
 /** What Cloudflare keeps with a connection while the object sleeps. */
@@ -77,8 +81,8 @@ export class Relay extends DurableObject {
 
   constructor(state: DurableObjectState, env: Cloudflare.Env) {
     super(state, env);
-    for (const socket of state.getWebSockets()) {
-      const guest = guestOf(socket);
+    // The newest connection of a computer comes last, so it replaces the older ones.
+    for (const { guest, socket } of this.#open()) {
       if (!isUnknown(guest)) {
         this.#add(socket, guest.owner, guest.key);
       }
@@ -94,8 +98,10 @@ export class Relay extends DurableObject {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ challenge, owner, since: Date.now(), url } satisfies Guest);
     server.send(Uint8Array.of(Frame.challenge, ...challenge));
-    if ((await this.ctx.storage.getAlarm()) === null) {
-      await this.ctx.storage.setAlarm(Date.now() + ANSWER_WITHIN);
+    const alarm = Date.now() + ANSWER_WITHIN;
+    // A later connection must not delay the end of an earlier one.
+    if (((await this.ctx.storage.getAlarm()) ?? Infinity) > alarm) {
+      await this.ctx.storage.setAlarm(alarm);
     }
     return new Response(undefined, {
       headers: { "sec-websocket-protocol": VERSION },
@@ -124,42 +130,59 @@ export class Relay extends DurableObject {
   override webSocketClose(socket: WebSocket): void {
     // The other side waits for this answer.
     socket.close();
-    const peer = this.#peers.get(socket);
-    this.#peers.delete(socket);
-    // The same computer can have a newer connection.
-    if (peer !== undefined && this.#sockets.get(peer.key.toHex()) === socket) {
-      this.#sockets.delete(peer.key.toHex());
-    }
+    this.#remove(socket);
   }
 
-  /** Closes the connections that did not say who they are. */
+  /** Closes the connections that did not say who they are, and the ones without access. */
   override async alarm(): Promise<void> {
-    const unknown = this.#unknown();
-    const late = unknown.filter(({ since }) => since + ANSWER_WITHIN <= Date.now());
-    for (const { socket } of late) {
-      socket.close(REFUSED);
+    for (const { guest, socket } of this.#open()) {
+      if (isUnknown(guest) && guest.since + ANSWER_WITHIN <= Date.now()) {
+        socket.close(REFUSED);
+      }
     }
-    if (late.length < unknown.length) {
-      await this.ctx.storage.setAlarm(Date.now() + ANSWER_WITHIN);
+    await this.check();
+    const open = this.#open();
+    if (open.length > 0) {
+      const isWaiting = open.some(({ guest }) => isUnknown(guest));
+      await this.ctx.storage.setAlarm(Date.now() + (isWaiting ? ANSWER_WITHIN : CHECK_EVERY));
     }
   }
 
-  #unknown(): ReadonlyArray<{ readonly since: number; readonly socket: WebSocket }> {
+  /** Closes the connections of computers that have no access any more. */
+  async check(): Promise<void> {
+    await Promise.all(
+      this.#open().map(async ({ guest, socket }) => {
+        if (!isUnknown(guest) && !(await this.#canVisit(guest.key, guest.owner))) {
+          this.#remove(socket);
+          socket.close(REFUSED);
+        }
+      }),
+    );
+  }
+
+  /** The open connections, the oldest one first. */
+  #open(): ReadonlyArray<{ readonly guest: Guest; readonly socket: WebSocket }> {
     return this.ctx
       .getWebSockets()
       .filter(({ readyState }) => readyState === WebSocket.OPEN)
-      .flatMap((socket) => {
-        const guest = guestOf(socket);
-        return isUnknown(guest) ? [{ since: guest.since, socket }] : [];
-      })
-      .toSorted((one, other) => one.since - other.since);
+      .map((socket) => ({ guest: guestOf(socket), socket }))
+      .toSorted((one, other) => one.guest.since - other.guest.since);
   }
 
   /** The oldest unknown connection makes space for a new one, so nobody can keep the others out. */
   #makeSpace(): void {
-    const unknown = this.#unknown();
+    const unknown = this.#open().filter(({ guest }) => isUnknown(guest));
     for (const { socket } of unknown.slice(0, Math.max(0, unknown.length - MAX_UNKNOWN + 1))) {
       socket.close(REFUSED);
+    }
+  }
+
+  #remove(socket: WebSocket): void {
+    const key = this.#peers.get(socket)?.key.toHex();
+    this.#peers.delete(socket);
+    // The same computer can have a newer connection.
+    if (key !== undefined && this.#sockets.get(key) === socket) {
+      this.#sockets.delete(key);
     }
   }
 
@@ -194,7 +217,11 @@ export class Relay extends DurableObject {
       socket.close(REFUSED);
       return;
     }
-    socket.serializeAttachment({ key, owner: guest.owner } satisfies Guest);
+    // A connection that closed in the meantime must not replace a newer one.
+    if (socket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    socket.serializeAttachment({ key, owner: guest.owner, since: Date.now() } satisfies Guest);
     this.#add(socket, guest.owner, key);
     socket.send(Uint8Array.of(Frame.confirmed));
   }
