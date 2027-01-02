@@ -55,7 +55,7 @@ export const accountOf = Effect.fnUntraced(
       HttpClientRequest.acceptJson,
       HttpClientRequest.bearerToken(accessToken),
       // GitHub refuses requests without it.
-      HttpClientRequest.setHeader("user-agent", "farplug"),
+      HttpClientRequest.setHeader("user-agent", "yoinkport"),
       client.execute,
       Effect.flatMap(HttpClientResponse.schemaBodyJson(Account)),
     );

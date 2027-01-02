@@ -6,7 +6,15 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use farplug::{
+use iroh::{Endpoint, endpoint::presets};
+use reqwest::Url;
+use rustix::system::uname;
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    time::timeout,
+};
+use tracing_subscriber::EnvFilter;
+use yoinkport::{
     account::{Account, log_in},
     borrow::{self, borrow},
     helper::{Helper, Program},
@@ -17,14 +25,6 @@ use farplug::{
     share,
     wire::{self, State},
 };
-use iroh::{Endpoint, endpoint::presets};
-use reqwest::Url;
-use rustix::system::uname;
-use tokio::{
-    signal::unix::{SignalKind, signal},
-    time::timeout,
-};
-use tracing_subscriber::EnvFilter;
 
 /// The relay normally answers in about one second.
 const ONLINE_WITHIN: Duration = Duration::from_secs(20);
@@ -46,7 +46,7 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
         /// The address of the server
-        #[arg(long, env = "FARPLUG_SERVER")]
+        #[arg(long, env = "YOINKPORT_SERVER", default_value = "https://yoinkport.com")]
         server: Url,
     },
     /// Remove this computer from your account
@@ -276,7 +276,7 @@ async fn request_device(endpoint: &Endpoint) -> Result<()> {
         .context("The relay on the internet does not answer. Check the connection and try again.")?;
     let secret = Secret::random();
     let code = Code { borrower: endpoint.id(), secret: secret.clone() };
-    println!("The person who has the device runs this command:\n\n  farplug lend {code}\n");
+    println!("The person who has the device runs this command:\n\n  yoinkport lend {code}\n");
     let end = borrow(endpoint, Request::new(secret, Instant::now()), ports, show_borrowed).await;
     println!("{end}");
     Ok(())

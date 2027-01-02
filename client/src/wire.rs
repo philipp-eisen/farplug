@@ -30,8 +30,8 @@ use crate::{
     share,
 };
 
-pub const PROTOCOL: &[u8] = b"farplug/1";
-pub const SHARE_PROTOCOL: &[u8] = b"farplug/share/1";
+pub const PROTOCOL: &[u8] = b"yoinkport/1";
+pub const SHARE_PROTOCOL: &[u8] = b"yoinkport/share/1";
 
 /// How long a computer that connects can take for its first message.
 pub const GREET_WITHIN: Duration = Duration::from_secs(5);

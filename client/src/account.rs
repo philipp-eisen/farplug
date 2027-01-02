@@ -29,13 +29,13 @@ pub struct Account {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("This computer is not logged in. Run farplug login.")]
+    #[error("This computer is not logged in. Run yoinkport login.")]
     LoggedOut,
     #[error("The server does not answer. Check the connection and try again.")]
     NoAnswer(#[source] reqwest::Error),
     #[error("{0}")]
     Refused(String),
-    #[error("The server gave an answer that this version does not understand. Update farplug.")]
+    #[error("The server gave an answer that this version does not understand. Update yoinkport.")]
     Unknown,
     #[error("The account file does not work.")]
     File(#[from] io::Error),
@@ -124,7 +124,7 @@ impl Directory {
 /// The directory that only this user can open, after the login.
 pub(crate) fn config_directory() -> io::Result<PathBuf> {
     let home = env::home_dir().ok_or_else(|| io::Error::other("there is no home directory"))?;
-    Ok(home.join(".config/farplug"))
+    Ok(home.join(".config/yoinkport"))
 }
 
 /// The code as the server knows it, without the lines between its groups.
@@ -141,7 +141,7 @@ pub async fn log_in(server: Url, code: &str, name: &str) -> Result<String, Error
         Err(error) => return Err(error),
     };
     let code = normalize(code);
-    let signature = key.sign(format!("farplug login {code}").as_bytes());
+    let signature = key.sign(format!("yoinkport login {code}").as_bytes());
     let request = client()?.post(address(&server, "api/login")).json(&serde_json::json!({
         "code": code,
         "key": key.public(),

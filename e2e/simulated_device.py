@@ -15,7 +15,7 @@ ECHO, ZEROS = 1, 2
 STALLED, CANCELLED = -32, -104
 LIST_REQUEST = 0x8005
 UNLINK = 2
-STRINGS = ("Farplug", "Simulated device", "0001")
+STRINGS = ("Yoinkport", "Simulated device", "0001")
 
 DEVICE_DESCRIPTOR = struct.pack(
     "<BBHBBBBHHHBBBB", 18, 1, 0x0200, 0xFF, 0, 0, 64, VENDOR, PRODUCT, 0x0100, 1, 2, 3, 2

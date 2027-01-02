@@ -5,17 +5,17 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{Echo, SOON, TestPorts, check_echo};
-use farplug::{
-    borrow::{self, End, borrow},
-    lend::{self, lend},
-    request::{Refusal, Request, Secret},
-    wire,
-};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
 use tokio::{
     io::{AsyncReadExt, DuplexStream},
     sync::mpsc,
     time::timeout,
+};
+use yoinkport::{
+    borrow::{self, End, borrow},
+    lend::{self, lend},
+    request::{Refusal, Request, Secret},
+    wire,
 };
 
 async fn computer(key: &SecretKey) -> Endpoint {

@@ -9,15 +9,6 @@ use std::{
 };
 
 use common::{Echo, SOON, TestPorts, check_echo, phone};
-use farplug::{
-    account::{Computer, Directory, Membership, Team, TeamId, User, UserId},
-    borrow,
-    connect::{self, connect, devices},
-    device::Device,
-    lend::Source,
-    share::{Audience, Event, Known, Refusal, Shares},
-    wire::{self, Ask, State, Visitor},
-};
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,
     endpoint::{QuicTransportConfig, presets},
@@ -27,6 +18,15 @@ use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
     time::timeout,
+};
+use yoinkport::{
+    account::{Computer, Directory, Membership, Team, TeamId, User, UserId},
+    borrow,
+    connect::{self, connect, devices},
+    device::Device,
+    lend::Source,
+    share::{Audience, Event, Known, Refusal, Shares},
+    wire::{self, Ask, State, Visitor},
 };
 
 async fn computer(key: &SecretKey) -> Endpoint {
@@ -114,7 +114,7 @@ async fn borrow_from(lender: &Lender, endpoint: &Endpoint) -> Borrower {
     Borrower { devices, loan }
 }
 
-fn name(user: &str) -> farplug::device::Name {
+fn name(user: &str) -> yoinkport::device::Name {
     format!("computer of {user}").into()
 }
 

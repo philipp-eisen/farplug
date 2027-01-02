@@ -73,7 +73,7 @@ impl Program {
             Self::Usual { device } => {
                 println!("Administrator rights are necessary to take the device from this computer.");
                 let mut command = Command::new("sudo");
-                command.arg(env::current_exe()?.with_file_name("farplug-helper")).arg(offers).args(device);
+                command.arg(env::current_exe()?.with_file_name("yoinkport-helper")).arg(offers).args(device);
                 command
             }
             Self::Plain(program) => {

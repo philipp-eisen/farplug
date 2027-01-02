@@ -1,11 +1,11 @@
 [package]
-name = "farplug-helper"
+name = "yoinkport-helper"
 version = "0.0.0"
 edition = "2024"
 publish = false
 
 [[bin]]
-name = "farplug-helper"
+name = "yoinkport-helper"
 path = "linux.rs"
 
 [dependencies]

@@ -32,7 +32,7 @@ from shared import check_device, find_device, modprobe, wait_for
 from simulated_device import PRODUCT, VENDOR
 
 HERE = pathlib.Path(__file__).parent
-CLIENT = HERE.parent / "client/target/debug/farplug"
+CLIENT = HERE.parent / "client/target/debug/yoinkport"
 
 IS_LINUX = sys.platform == "linux"
 
@@ -215,7 +215,7 @@ def lend_with_code() -> None:
     """Lends the device, and stops the loan."""
     with clients() as started:
         borrower = started.start("request")
-        code = borrower.wait_for_line("farplug lend").split()[-1]
+        code = borrower.wait_for_line("yoinkport lend").split()[-1]
         lender = started.start("lend", code, *DEVICE)
         use_again(started, borrower)
         lender.process.terminate()

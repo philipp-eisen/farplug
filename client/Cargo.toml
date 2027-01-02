@@ -2,7 +2,7 @@
 members = ["helper"]
 
 [package]
-name = "farplug"
+name = "yoinkport"
 version = "0.0.0"
 edition = "2024"
 publish = false
