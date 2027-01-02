@@ -1,6 +1,6 @@
 # Design: USB devices for a team
 
-Status: in work. `client/` has `request` and `lend` between two computers. macOS and Linux can lend and receive. `server/` is the control plane with sign-in, teams, invitations and computers, but the client does not use it yet. The service, the relay and the app do not exist yet.
+Status: in work. `client/` has `request` and `lend` between two computers. macOS and Linux can lend and receive. `server/` is the control plane with sign-in, teams, invitations and computers. `farplug login` adds a computer, and `farplug list` shows the computers that it can share with. The service, the relay and the app do not exist yet.
 
 People install a client on their computers and sign in. Each computer can share its USB devices with the other computers of the same user and of the teams of this user, and a shared device looks like a local one there. A person who has no client can lend a device one time, through a link. This is today's feature.
 
@@ -150,6 +150,6 @@ Each step is useful alone.
 
 1. **Test the risks** on two different networks: a direct connection, iroh in the browser, and a signed and notarized helper. Ask Apple for the permission now, because the answer can take long. If Apple refuses, a Mac can lend devices but not receive them. Measure the relay on Cloudflare's network.
 2. **Core, helper and command line for macOS and Linux**, with `request` and `lend` between two installed clients. No accounts. If two computers cannot connect directly, they use a relay with a fixed token and a data limit. It replaces the trial program for iPhones.
-3. **Control plane** with sign-in, teams, invitations and computers (done), then `login`, `share`, `list` and `connect`.
+3. **Control plane** with sign-in, teams, invitations, computers and `login` (done), then `share`, `connect` and `list` with devices.
 4. **macOS app**, signed and notarized.
 5. **Request page on our own address**, for people without a client. Then delete `cloudflared` and the Blood host. Until then, the released version continues to work.

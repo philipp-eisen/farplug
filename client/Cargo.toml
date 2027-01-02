@@ -9,10 +9,12 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 data-encoding = "2"
 iroh = "1.7"
 rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rustix = { version = "1", features = ["system"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 subtle = "2"
@@ -27,6 +29,7 @@ tokio = { version = "1", features = [
   "signal",
   "time",
 ] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [lints]
 workspace = true

@@ -675,6 +675,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "farplug"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "data-encoding",
+ "iroh",
+ "rand",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.28",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "farplug-helper"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2340,6 +2369,8 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -3272,32 +3303,6 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_derive",
-]
-
-[[package]]
-name = "farplug"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "clap",
- "data-encoding",
- "iroh",
- "rand",
- "serde",
- "serde_json",
- "subtle",
- "tempfile",
- "thiserror 2.0.28",
- "tokio",
-]
-
-[[package]]
-name = "farplug-helper"
-version = "0.0.0"
-dependencies = [
- "serde_json",
- "signal-hook",
- "tempfile",
 ]
 
 [[package]]
