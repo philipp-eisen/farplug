@@ -89,7 +89,18 @@
     {
       // It adds to the types of Cloudflare, which only a script can do.
       "files": ["server/environment.d.ts"],
-      "rules": { "import/unambiguous": "off" },
+      "rules": { "import/unambiguous": "off", "typescript/consistent-type-imports": "off" },
+    },
+    {
+      // Cloudflare calls the methods of this class, which return promises. It runs for each message.
+      "files": ["server/relay.ts"],
+      "globals": { "WebSocketPair": "readonly" },
+      "rules": {
+        "effecttsgo/async-function": "off",
+        "effecttsgo/global-date": "off",
+        "oxc/no-async-await": "off",
+        "typescript/no-unsafe-type-assertion": "off", // the class itself wrote the attachment
+      },
     },
     {
       // This test is a browser and a computer that talk to the real Worker with promises.

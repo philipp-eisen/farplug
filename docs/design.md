@@ -1,6 +1,6 @@
 # Design: USB devices for a team
 
-Status: in work. `client/` has `request` and `lend` between two computers. macOS and Linux can lend and receive. `server/` is the control plane with sign-in, teams, invitations and computers. `farplug login` adds a computer. With `farplug service`, the computers of a user and of a team share devices with `share`, `devices` and `connect`. The approval of a new computer by another one, the start of the service with the computer, our relay and the app do not exist yet.
+Status: in work. `client/` has `request` and `lend` between two computers. macOS and Linux can lend and receive. `server/` is the control plane with sign-in, teams, invitations and computers. `farplug login` adds a computer. With `farplug service`, the computers of a user and of a team share devices with `share`, `devices` and `connect`. The approval of a new computer by another one, the start of the service with the computer and the app do not exist yet. Our relay works, but the client still uses the public ones.
 
 People install a client on their computers and sign in. Each computer can share its USB devices with the other computers of the same user and of the teams of this user, and a shared device looks like a local one there. A person who has no client can lend a device one time, through a link. This is today's feature.
 
@@ -70,7 +70,7 @@ An iPhone disconnects and returns with another configuration when a Mac starts t
 
 **Adding a computer.** The web page shows a code, and the person types it on the new computer. The computer signs the code with its private key. It works the same way without a browser, for example over SSH. We do not open a link from the computer in place of this, because then an attacker could send a link that adds their computer to another person's account.
 
-**Relay.** iroh connects two computers directly when it can. If it cannot, encrypted data goes through our relay. We write it ourselves as a Cloudflare Durable Object that speaks the relay protocol of iroh. Each computer has its own object, so there is no central server to make larger. The relay asks the control plane if a computer may use it. A request link contains a relay token that is valid for a short time and a limited amount of data.
+**Relay.** iroh connects two computers directly when it can. If it cannot, encrypted data goes through our relay. We write it ourselves as a Cloudflare Durable Object that speaks the relay protocol of iroh. Each computer has its own object at `/relay/<public key>/`, and the others visit it there. So each computer knows the address of the others without an address directory, and there is no central server to make larger. Only the computers of the same user and of the members of a common team can visit, and a visitor can send only to the owner. The relay is done on the server (`server/relay.ts`), but the client does not use it yet. For `farplug request`, the relay will need a token for a visitor without an account.
 
 **Address service.** To connect directly, a computer must learn its public address over UDP. We use [UDP for Workers](https://developers.cloudflare.com/changelog/post/2026-12-16-inbound-udp/), which is a public beta. iroh asks with QUIC, so the Worker contains a QUIC library in WebAssembly. A prototype gave the correct address to the iroh client in `workerd` on one Mac.
 
@@ -114,7 +114,9 @@ A second prototype is our own relay for Durable Objects, about 70 lines. The iro
 
 A message has about 1,000 bytes. At [Cloudflare's prices](https://developers.cloudflare.com/durable-objects/platform/pricing/), 1 GB is 1 million messages and costs about $0.01, above the $5 plan for each month. Outgoing data is free.
 
-The same relay on Cloudflare's network, with both Macs behind one internet connection that measured 4.8 MB/s up and 4.6 MB/s down:
+The finished relay, with the rules about who can visit, carried 39 to 46 MB/s in `workerd`. The iroh client was ready after 0.2 s. With the public relays it needs 3 s, because it also looks for its public address.
+
+The prototype on Cloudflare's network, with both Macs behind one internet connection that measured 4.8 MB/s up and 4.6 MB/s down:
 
 | Test                               | Median round trip | Speed                | Lost messages |
 | ---------------------------------- | ----------------- | -------------------- | ------------- |

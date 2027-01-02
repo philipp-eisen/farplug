@@ -4,7 +4,10 @@ import { ByteSize, Layer, Scheduler } from "effect";
 import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient, HttpRouter, HttpServerRequest } from "effect/http";
 
+import { relay } from "./relay.ts";
 import { routes } from "./routes.ts";
+
+export { Relay } from "./relay.ts";
 
 const services = Layer.mergeAll(
   D1Client.layer({ db: env.DB }),
@@ -22,4 +25,7 @@ const { handler } = HttpRouter.toWebHandler(routes.pipe(Layer.provideMerge(servi
 });
 
 // Cloudflare accepts only a default export.
-export default { fetch: (request: Request): Promise<Response> => handler(request) };
+export default {
+  fetch: (request: Request, environment: Cloudflare.Env): Promise<Response> | Response =>
+    relay(request, environment) ?? handler(request),
+};
