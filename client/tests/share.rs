@@ -152,7 +152,10 @@ async fn others_see_only_what_is_shared_with_them() {
     let refused = devices(&stranger, &shared.address).await;
     assert!(matches!(refused, Err(connect::Error::Refused(Refusal::Unknown))), "{refused:?}");
 
-    // A computer that learned the number of a device still needs the permission.
+    // A computer that learned the number of a device still needs the permission. It also does not
+    // learn who uses the device.
+    let mut loan = borrow_from(&private, &laptop).await;
+    let _device = check_echo(&mut loan.devices).await;
     let id = devices(&laptop, &private.address).await.unwrap().remove(0).id;
     for (endpoint, reason) in [(&member, Refusal::NotShared), (&stranger, Refusal::Unknown)] {
         let (send, _devices) = mpsc::unbounded_channel();
